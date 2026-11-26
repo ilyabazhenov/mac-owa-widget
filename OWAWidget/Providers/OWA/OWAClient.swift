@@ -301,32 +301,48 @@ actor OWAClient {
         do {
             return try await session.data(for: request)
         } catch {
-            if let pending = sessionDelegate.takePendingUntrusted() {
-                throw OWAError.untrustedCertificate(pending)
-            }
-            // A host other than the account's own server asked for the credentials and was
-            // refused. Like the rejection below this arrives as a bare `NSURLErrorCancelled`
-            // (-999), so the delegate's record is the only thing that explains it. Typed
-            // separately from `authenticationFailed` on purpose: the password is not wrong, so
-            // this must not latch the wrong-password breaker or invite the user to retype it.
-            if let pending = sessionDelegate.takeUnapprovedLoginHost() {
-                log.error("Refused to send credentials to \(pending.loginHost, privacy: .public) — not the configured server")
-                throw OWAError.loginHostApprovalRequired(pending)
-            }
-            // The NTLM/Negotiate handshake declined our credentials. This arrives as a generic
-            // `NSURLErrorCancelled` (-999); the delegate flag is what distinguishes a real
-            // credential rejection from an ordinary task cancellation. Map it to the definitive
-            // auth error so the wrong-password breaker latches immediately.
-            if sessionDelegate.takeAuthRejected() {
-                throw OWAError.authenticationFailed(
-                    // No username in the text: this error's description is logged at `.public` on
-                    // the sync paths and shown in the popover, and `DOMAIN\login` is the one half
-                    // of the credential that is not in the Keychain.
-                    "Integrated auth (NTLM/Negotiate) rejected the stored credentials."
-                )
-            }
-            throw error
+            throw mapSessionError(error)
         }
+    }
+
+    /// `fetchData` that streams the body into a temporary file instead of memory, for large
+    /// downloads. The caller moves or deletes the file.
+    func fetchFile(_ request: URLRequest) async throws -> (URL, URLResponse) {
+        do {
+            return try await session.download(for: request)
+        } catch {
+            throw mapSessionError(error)
+        }
+    }
+
+    /// Converts a TLS trust rejection (recorded by the session delegate) and the other
+    /// rejections that arrive as a bare cancellation into typed errors.
+    private func mapSessionError(_ error: Error) -> Error {
+        if let pending = sessionDelegate.takePendingUntrusted() {
+            return OWAError.untrustedCertificate(pending)
+        }
+        // A host other than the account's own server asked for the credentials and was
+        // refused. Like the rejection below this arrives as a bare `NSURLErrorCancelled`
+        // (-999), so the delegate's record is the only thing that explains it. Typed
+        // separately from `authenticationFailed` on purpose: the password is not wrong, so
+        // this must not latch the wrong-password breaker or invite the user to retype it.
+        if let pending = sessionDelegate.takeUnapprovedLoginHost() {
+            log.error("Refused to send credentials to \(pending.loginHost, privacy: .public) — not the configured server")
+            return OWAError.loginHostApprovalRequired(pending)
+        }
+        // The NTLM/Negotiate handshake declined our credentials. This arrives as a generic
+        // `NSURLErrorCancelled` (-999); the delegate flag is what distinguishes a real
+        // credential rejection from an ordinary task cancellation. Map it to the definitive
+        // auth error so the wrong-password breaker latches immediately.
+        if sessionDelegate.takeAuthRejected() {
+            return OWAError.authenticationFailed(
+                // No username in the text: this error's description is logged at `.public` on
+                // the sync paths and shown in the popover, and `DOMAIN\login` is the one half
+                // of the credential that is not in the Keychain.
+                "Integrated auth (NTLM/Negotiate) rejected the stored credentials."
+            )
+        }
+        return error
     }
 
     // MARK: - Auth
@@ -1024,12 +1040,21 @@ actor OWAClient {
 
     /// Retries a few times on stale HTTP keep-alive (`URLError.networkConnectionLost`).
     func sessionDataAllowingStaleReconnect(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await allowingStaleReconnect { try await self.fetchData(request) }
+    }
+
+    /// `sessionDataAllowingStaleReconnect` with the body in a temporary file (`fetchFile`).
+    func sessionFileAllowingStaleReconnect(for request: URLRequest) async throws -> (URL, URLResponse) {
+        try await allowingStaleReconnect { try await self.fetchFile(request) }
+    }
+
+    private func allowingStaleReconnect<T>(_ fetch: () async throws -> T) async throws -> T {
         let maxStaleRetries = 3
         var attempt = 0
         while true {
             attempt += 1
             do {
-                return try await self.fetchData(request)
+                return try await fetch()
             } catch let urlError as URLError where urlError.code == .networkConnectionLost {
                 #if DEBUG
                 dlog("sessionData: networkConnectionLost attempt \(attempt)/\(maxStaleRetries)")

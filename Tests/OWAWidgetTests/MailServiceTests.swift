@@ -321,6 +321,24 @@ final class MailServiceTests: XCTestCase {
         guard case .failed = service.checkState else { return XCTFail("expected failure") }
     }
 
+    /// The mail window saves an attachment of any size: the size Exchange reports is no
+    /// reason to refuse, the file goes to disk.
+    func testSaveAttachmentIgnoresTheMCPLimit() async throws {
+        let service = makeService()
+        let huge = MailAttachmentInfo(id: "ATT-HUGE", name: "slides.pptx", contentType: "application/vnd.ms-powerpoint", size: 60 * 1024 * 1024, isInline: false, contentID: nil, isItemAttachment: false)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("slides.pptx")
+        try Data("old".utf8).write(to: file)
+
+        try await service.saveAttachment(huge, to: file)
+
+        XCTAssertEqual(try Data(contentsOf: file), Data("x".utf8))
+        let calls = await provider.calls
+        XCTAssertEqual(calls, ["attachment"])
+    }
+
     func testThreadIsCachedAndSetReadUpdatesIt() async throws {
         await provider.setThread(MailThread(id: "C1", messages: [MailFixtures.message("M1", conversation: "C1")], totalMessageCount: 1))
         let service = makeService()

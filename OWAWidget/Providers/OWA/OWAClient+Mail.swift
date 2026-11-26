@@ -36,7 +36,8 @@ struct OWAMailSearchSession: Sendable {
 /// state changes in the user's own mailbox, EWS SOAP for anything that leaves it.
 /// Formats: docs/superpowers/specs/2026-10-17-mail-design.md.
 extension OWAClient {
-    /// Largest attachment fetched into memory.
+    /// Largest attachment fetched into memory (for MCP clients). The mail window downloads
+    /// files to disk instead (`mailAttachmentFile`), with no limit of its own.
     static let mailAttachmentLimit = 25 * 1024 * 1024
 
     #if DEBUG
@@ -249,17 +250,7 @@ extension OWAClient {
 
     /// Downloads an attachment. The URL carries the CANARY, so it is never logged.
     func mailAttachment(id: String, maxBytes: Int, attempt: Int = 0) async throws -> Data {
-        let canary = try await ensureCanary()
-        guard var components = URLComponents(url: try url("/owa/service.svc/s/GetFileAttachment"), resolvingAgainstBaseURL: false) else {
-            throw OWAError.invalidURL("GetFileAttachment")
-        }
-        components.queryItems = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "X-OWA-CANARY", value: canary)]
-        // `+` and `/` are base64 in the id: `URLComponents` leaves `+`, which the server would read as a space.
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let attachmentURL = components.url else { throw OWAError.invalidURL("GetFileAttachment") }
-        var request = URLRequest(url: attachmentURL, timeoutInterval: 60)
-        request.httpMethod = "GET"
-        addCommonHeaders(&request)
+        let request = try await attachmentRequest(id: id)
         let (data, response) = try await sessionDataAllowingStaleReconnect(for: request)
         guard let http = response as? HTTPURLResponse else { throw OWAError.invalidResponse }
         log.info("OWA attachment status=\(http.statusCode, privacy: .public) bytes=\(data.count, privacy: .public)")
@@ -272,6 +263,42 @@ extension OWAClient {
         guard (200..<300).contains(http.statusCode) else { throw OWAError.httpError(http.statusCode, "GetFileAttachment") }
         guard data.count <= maxBytes else { throw MailError.tooLarge(data.count) }
         return data
+    }
+
+    /// Downloads an attachment straight into `destination`, replacing a file there, without
+    /// holding it in memory: for files of any size the server gives out.
+    func mailAttachmentFile(id: String, to destination: URL, attempt: Int = 0) async throws {
+        let request = try await attachmentRequest(id: id)
+        let (file, response) = try await sessionFileAllowingStaleReconnect(for: request)
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let http = response as? HTTPURLResponse else { throw OWAError.invalidResponse }
+        log.info("OWA attachment file status=\(http.statusCode, privacy: .public)")
+        if OWAError.isSessionStaleStatus(http.statusCode) {
+            canaryToken = nil
+            guard attempt < 1 else { throw OWAError.httpError(http.statusCode, "GetFileAttachment auth retry exhausted") }
+            try await authenticate()
+            return try await mailAttachmentFile(id: id, to: destination, attempt: attempt + 1)
+        }
+        guard (200..<300).contains(http.statusCode) else { throw OWAError.httpError(http.statusCode, "GetFileAttachment") }
+        let files = FileManager.default
+        if files.fileExists(atPath: destination.path) { try files.removeItem(at: destination) }
+        try files.moveItem(at: file, to: destination)
+    }
+
+    private func attachmentRequest(id: String) async throws -> URLRequest {
+        let canary = try await ensureCanary()
+        guard var components = URLComponents(url: try url("/owa/service.svc/s/GetFileAttachment"), resolvingAgainstBaseURL: false) else {
+            throw OWAError.invalidURL("GetFileAttachment")
+        }
+        components.queryItems = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "X-OWA-CANARY", value: canary)]
+        // `+` and `/` are base64 in the id: `URLComponents` leaves `+`, which the server would read as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let attachmentURL = components.url else { throw OWAError.invalidURL("GetFileAttachment") }
+        // An idle timeout, not one for the whole download: a large file may take minutes.
+        var request = URLRequest(url: attachmentURL, timeoutInterval: 60)
+        request.httpMethod = "GET"
+        addCommonHeaders(&request)
+        return request
     }
 
     // MARK: - Changes in the user's own mailbox

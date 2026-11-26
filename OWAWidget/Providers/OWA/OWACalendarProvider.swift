@@ -365,6 +365,10 @@ extension OWACalendarProvider: MailProvider {
         try await client.mailAttachment(id: id, maxBytes: maxBytes)
     }
 
+    func mailAttachmentFile(id: String, to destination: URL) async throws {
+        try await client.mailAttachmentFile(id: id, to: destination)
+    }
+
     func mailUpdate(_ targets: [MailItemTarget], _ update: MailItemUpdate) async throws -> [MailItemRef] {
         try await client.mailUpdate(targets, update)
     }

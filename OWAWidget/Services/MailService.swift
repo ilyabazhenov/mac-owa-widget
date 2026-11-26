@@ -981,10 +981,11 @@ final class MailService: ObservableObject {
         return message
     }
 
-    func attachment(_ info: MailAttachmentInfo) async throws -> Data {
-        guard info.size <= OWAClient.mailAttachmentLimit else { throw MailError.tooLarge(info.size) }
+    /// Downloads an attachment into `destination`, replacing a file there. Streams to disk, so
+    /// any size the server gives out works.
+    func saveAttachment(_ info: MailAttachmentInfo, to destination: URL) async throws {
         let id = info.id
-        return try await perform("mail.attachment") { try await $0.mailAttachment(id: id, maxBytes: OWAClient.mailAttachmentLimit) }
+        try await perform("mail.attachment") { try await $0.mailAttachmentFile(id: id, to: destination) }
     }
 
     /// Inline images of a message by `ContentId`, for `cid:` references in its body. Images that

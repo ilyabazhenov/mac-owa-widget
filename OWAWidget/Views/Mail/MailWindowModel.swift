@@ -1337,8 +1337,7 @@ final class MailWindowModel: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         await whilePending(.attachment(attachment.id)) {
             do {
-                let data = try await service.attachment(attachment)
-                try data.write(to: url, options: .atomic)
+                try await service.saveAttachment(attachment, to: url)
                 MailAttachmentFiles.markQuarantined(url)
             } catch {
                 show(error)
@@ -1373,12 +1372,11 @@ final class MailWindowModel: ObservableObject {
     func preview(_ attachment: MailAttachmentInfo) async {
         await whilePending(.attachment(attachment.id)) {
             do {
-                let data = try await service.attachment(attachment)
                 let directory = try MailAttachmentFiles.preparePreviewDirectory()
                 let url = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 let file = url.appendingPathComponent(MailAttachmentFiles.safeFileName(attachment.name))
-                try data.write(to: file, options: .atomic)
+                try await service.saveAttachment(attachment, to: file)
                 MailAttachmentFiles.markQuarantined(file)
                 MailQuickLook.shared.show(file)
             } catch {

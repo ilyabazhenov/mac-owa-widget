@@ -30,6 +30,9 @@ protocol MailProvider: Actor {
     /// One message in full (with the quoted history). Does not mark it as read.
     func mailMessage(_ ref: MailItemRef) async throws -> MailMessage
     func mailAttachment(id: String, maxBytes: Int) async throws -> Data
+    /// An attachment written straight to `destination` (replacing a file there), whatever its
+    /// size: the mail window's Save and Quick Look.
+    func mailAttachmentFile(id: String, to destination: URL) async throws
     /// Several conversations in one request, in order, without the messages in
     /// `ignoringFolders`: one the server cannot find fails on its own.
     func mailThreads(conversationIDs: [String], ignoringFolders: [String]) async throws -> [Result<MailThread, MailError>]
@@ -63,6 +66,10 @@ protocol MailProvider: Actor {
 /// One request per conversation and all-or-nothing updates: what a provider without batched
 /// requests (and the test fakes) does. The Exchange provider batches both.
 extension MailProvider {
+    func mailAttachmentFile(id: String, to destination: URL) async throws {
+        try await mailAttachment(id: id, maxBytes: .max).write(to: destination, options: .atomic)
+    }
+
     func mailSearchInOpenSession(_ query: MailSearchQuery, offset: Int, count: Int) async throws -> MailSearchPage? {
         try await mailSearch(query, offset: offset, count: count)
     }
