@@ -146,12 +146,12 @@ struct MCPSystemProcessInspector: MCPProcessInspecting {
         facts.arguments = Self.parseProcArgs(procArgs)
         facts.workingDirectory = Self.workingDirectory(pid)
         if Self.isElectron(path) {
+            facts.isElectronApp = true
             facts.electronRunsAsNode = Self.environmentHasNonEmpty("ELECTRON_RUN_AS_NODE", in: procArgs)
-            facts.electronCodeInjection = Self.codeInjection(
-                arguments: facts.arguments,
-                procArgs: procArgs,
-                runsAsNode: facts.electronRunsAsNode
-            )
+        }
+        // Only for processes that load code from it: the environment may hold other secrets.
+        if facts.isElectronApp || MCPInterpreter.family(ofExecutable: path) == .node {
+            facts.nodeOptions = Self.environmentValue("NODE_OPTIONS", in: procArgs)
         }
         if let info = MCPCodeSignature.runningProcessInfo(pid: pid) {
             facts.teamIdentifier = info.team
@@ -231,38 +231,6 @@ struct MCPSystemProcessInspector: MCPProcessInspecting {
                 return String(decoding: entry.dropFirst(prefix.count), as: UTF8.self)
             }
             index += 1
-        }
-        return nil
-    }
-
-    /// Node switches that load code from elsewhere before the script runs.
-    private static let preloadSwitches = ["-r", "--require", "--import", "--loader", "--experimental-loader"]
-    /// Switches that open a debugger anyone on the machine can attach to and run code through.
-    private static let debugSwitches = ["--inspect", "--remote-debugging-port", "--remote-debugging-pipe"]
-
-    private static func switchName(_ token: String, in switches: [String], allowingSuffix: Bool) -> String? {
-        switches.first { token == $0 || token.hasPrefix($0 + "=") || (allowingSuffix && token.hasPrefix($0 + "-")) }
-    }
-
-    /// How an Electron process was told to run code that is not its app's own, if it was: a
-    /// preload in `NODE_OPTIONS` or on the command line, or a debugger port. A `NODE_OPTIONS` that
-    /// only tunes Node (`--max-old-space-size`, from a shell profile VS Code passes on) is not
-    /// one. Electron's fuses may switch these off in a given app; treating them as foreign either
-    /// way costs a question at worst.
-    static func codeInjection(arguments: [String], procArgs: [UInt8], runsAsNode: Bool) -> String? {
-        if let options = environmentValue("NODE_OPTIONS", in: procArgs),
-           options.split(whereSeparator: \.isWhitespace).contains(where: { token in
-               let token = String(token)
-               return switchName(token, in: preloadSwitches, allowingSuffix: false) != nil
-                   || switchName(token, in: ["--inspect"], allowingSuffix: true) != nil
-           }) {
-            return "NODE_OPTIONS"
-        }
-        for argument in arguments.dropFirst() {
-            // In Node mode everything after the script is the script's own arguments.
-            if runsAsNode, !argument.hasPrefix("-") { break }
-            if let flag = switchName(argument, in: debugSwitches, allowingSuffix: true) { return flag }
-            if runsAsNode, let flag = switchName(argument, in: preloadSwitches, allowingSuffix: false) { return flag }
         }
         return nil
     }

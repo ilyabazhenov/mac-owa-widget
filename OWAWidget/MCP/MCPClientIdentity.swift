@@ -42,9 +42,11 @@ struct MCPProcessFacts: Equatable, Sendable {
     /// An Electron binary started with `ELECTRON_RUN_AS_NODE`: it is plain Node running whatever
     /// script its arguments name, under the signature of the app it ships in.
     var electronRunsAsNode = false
-    /// An Electron binary told to run code beyond its own app: `NODE_OPTIONS` set, or a debugger
-    /// port opened with `--inspect…` / `--remote-debugging-…`. Names the switch.
-    var electronCodeInjection: String?
+    /// The binary belongs to an Electron app (VS Code, Cursor, Claude): it honours `NODE_OPTIONS`
+    /// and debugger switches even when it is not running as Node.
+    var isElectronApp = false
+    /// `NODE_OPTIONS` from the start-up environment, read only for Node and Electron processes.
+    var nodeOptions: String?
 }
 
 protocol MCPProcessInspecting: Sendable {
@@ -99,6 +101,24 @@ enum MCPClientIdentifier {
     }
 
     static func identity(of process: MCPProcessFacts, kind: MCPPeerKind) -> MCPClientIdentity {
+        var identity = baseIdentity(of: process, kind: kind)
+        // Code loaded besides the script (`-r`, `--import`, `NODE_OPTIONS`) or a debugger anyone
+        // can attach to: the same script with a different preload is a different client. The
+        // preload itself goes into the key, so `-r dotenv/config` keeps one stable key while
+        // `-r /tmp/evil.js` next to the same script gets its own question.
+        let extra = MCPInterpreter.extraCode(of: process)
+        for preload in extra.preloads {
+            identity.key += "|preload:" + preload
+            identity.name += " +" + MCPInterpreter.shortName(ofPreload: preload)
+        }
+        if let debugger = extra.debugger {
+            identity.key += "|debug"
+            identity.name += " " + debugger
+        }
+        return identity
+    }
+
+    private static func baseIdentity(of process: MCPProcessFacts, kind: MCPPeerKind) -> MCPClientIdentity {
         var codeKey: String
         if let team = process.teamIdentifier, !team.isEmpty {
             codeKey = "team:\(team):\(process.appBundleIdentifier ?? process.signingIdentifier ?? process.executablePath)"
@@ -228,7 +248,9 @@ enum MCPInterpreter {
         case .perl: return ["-I", "-M", "-m"].contains(option)
         case .php: return ["-c", "-d", "-z"].contains(option)
         case .osascript: return ["-l", "-s"].contains(option)
-        case .bun, .deno, .electron: return false
+        case .bun: return ["-r", "--preload"].contains(option)
+        case .deno: return option == "--preload"
+        case .electron: return false
         }
     }
 
@@ -247,11 +269,6 @@ enum MCPInterpreter {
     }
 
     static func invocation(of process: MCPProcessFacts) -> Invocation {
-        // Code handed to an Electron app from outside (`NODE_OPTIONS=--require …`, a debugger
-        // port): whatever runs is not the app's own, so it never shares the app's key.
-        if let injection = process.electronCodeInjection {
-            return .inline(injection)
-        }
         // `ELECTRON_RUN_AS_NODE` turns any Electron app's binary (VS Code, Cursor, their helpers)
         // into Node, signed by that app's developer. Without this its script would go unseen and
         // it would inherit the permission given to the app itself.
@@ -293,6 +310,116 @@ enum MCPInterpreter {
             return .script(resolve(argument, in: process.workingDirectory))
         }
         return family == .shell ? .interactive : .inline("")
+    }
+
+    /// Code a Node-style process loads besides its program, and a debugger switch if one is on.
+    struct ExtraCode: Equatable {
+        /// Absolute paths, or `specifier@directory` for a bare module name: Node resolves those
+        /// from the working directory, so the same name elsewhere is other code.
+        var preloads: [String] = []
+        var debugger: String?
+    }
+
+    private static let nodePreloadSwitches = ["-r", "--require", "--import", "--loader", "--experimental-loader"]
+
+    private static func preloadSwitches(of family: Family) -> [String] {
+        switch family {
+        case .node: return nodePreloadSwitches
+        case .bun: return ["-r", "--preload"]
+        case .deno: return ["--preload"]
+        default: return []
+        }
+    }
+
+    /// Reads preloads and debugger switches from Node, Bun, Deno and Electron processes; nothing
+    /// for anything else. `NODE_OPTIONS` counts for Node and Electron, which honour it; in Node
+    /// mode only the options before the program count, the rest are the program's own arguments.
+    /// An Electron app proper (not in Node mode) takes switches anywhere on its command line.
+    static func extraCode(of process: MCPProcessFacts) -> ExtraCode {
+        let family = process.electronRunsAsNode ? .node : family(ofExecutable: process.executablePath)
+        let electron = process.isElectronApp || family == .electron
+        guard electron || family == .node || family == .bun || family == .deno else { return ExtraCode() }
+
+        var extra = ExtraCode()
+        var preloads: [String] = []
+        func scan(_ tokens: [String], preloadSwitches: [String], debuggers: [String]) {
+            var index = 0
+            while index < tokens.count {
+                let token = tokens[index]
+                if preloadSwitches.contains(token), index + 1 < tokens.count {
+                    preloads.append(tokens[index + 1])
+                    index += 2
+                    continue
+                }
+                if let name = preloadSwitches.first(where: { $0.hasPrefix("--") && token.hasPrefix($0 + "=") }) {
+                    preloads.append(String(token.dropFirst(name.count + 1)))
+                } else if let name = debuggers.first(where: {
+                    token == $0 || token.hasPrefix($0 + "=") || token.hasPrefix($0 + "-")
+                }) {
+                    extra.debugger = extra.debugger ?? name
+                }
+                index += 1
+            }
+        }
+
+        if family == .node || electron, let options = process.nodeOptions {
+            let tokens = options.split(whereSeparator: \.isWhitespace).map(String.init)
+            scan(tokens, preloadSwitches: nodePreloadSwitches, debuggers: ["--inspect"])
+        }
+        if let family, family == .node || family == .bun || family == .deno {
+            scan(leadingOptions(of: process, family: family), preloadSwitches: preloadSwitches(of: family),
+                 debuggers: ["--inspect"])
+        } else {
+            scan(Array(process.arguments.dropFirst()), preloadSwitches: [],
+                 debuggers: ["--inspect", "--remote-debugging-port", "--remote-debugging-pipe"])
+        }
+
+        var seen = Set<String>()
+        extra.preloads = preloads
+            .map { resolvePreload($0, in: process.workingDirectory) }
+            .filter { seen.insert($0).inserted }
+            .sorted()
+        return extra
+    }
+
+    /// The options before the program: what the interpreter itself acts on.
+    private static func leadingOptions(of process: MCPProcessFacts, family: Family) -> [String] {
+        var arguments = Array(process.arguments.dropFirst())
+        if family == .bun || family == .deno, arguments.first == "run" {
+            arguments.removeFirst()
+        }
+        var options: [String] = []
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            guard argument != "--", argument != "-", argument.hasPrefix("-") else { break }
+            options.append(argument)
+            if inlineFlag(argument, family: family) { break }
+            if takesValue(argument, family: family), index + 1 < arguments.count {
+                options.append(arguments[index + 1])
+                index += 2
+            } else {
+                index += 1
+            }
+        }
+        return options
+    }
+
+    private static func resolvePreload(_ value: String, in directory: String?) -> String {
+        if value.hasPrefix("file:") || value.hasPrefix("data:") { return value }
+        if value.hasPrefix("/") || value.hasPrefix("./") || value.hasPrefix("../") || value.hasPrefix("~") {
+            return resolve(value, in: directory)
+        }
+        return "\(value)@\(directory ?? "")"
+    }
+
+    /// "dotenv/config@/Users/me/app" -> "dotenv/config"; "/tmp/evil.js" -> "evil.js".
+    static func shortName(ofPreload preload: String) -> String {
+        if preload.hasPrefix("/") { return URL(fileURLWithPath: preload).lastPathComponent }
+        if let at = preload.lastIndex(of: "@"), preload[preload.index(after: at)...].hasPrefix("/") {
+            return String(preload[..<at])
+        }
+        return preload
     }
 
     static func resolve(_ path: String, in directory: String?) -> String {

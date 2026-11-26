@@ -95,6 +95,7 @@ final class MCPClientIdentityTests: XCTestCase {
                                     workingDirectory: "/Users/me/x", teamIdentifier: "UBF8T346G9",
                                     signingIdentifier: "com.github.Electron.helper",
                                     appBundleIdentifier: "com.microsoft.VSCode", appName: "Code")
+        facts.isElectronApp = true
         facts.electronRunsAsNode = runsAsNode
         return facts
     }
@@ -120,42 +121,102 @@ final class MCPClientIdentityTests: XCTestCase {
         XCTAssertNotEqual(a.key, b.key)
     }
 
-    func testElectronWithInjectedCodeIsItsOwnClient() {
-        var helper = vsCodeHelper(runsAsNode: false, arguments: ["--type=utility"])
-        helper.electronCodeInjection = "NODE_OPTIONS"
-        let identity = identify([bridge(parent: 70), helper])
-        XCTAssertEqual(identity.key, "team:UBF8T346G9:com.microsoft.VSCode|inline")
-        XCTAssertNotEqual(identity.key, identify([bridge(parent: 70), vsCodeHelper(runsAsNode: false, arguments: ["--type=utility"])]).key)
+    /// Each preload is its own client: one shared "injected" key would let any preload inherit
+    /// the permission given to another.
+    func testElectronPreloadFromNodeOptionsGoesIntoTheKey() {
+        func helper(_ options: String?) -> MCPProcessFacts {
+            var facts = vsCodeHelper(runsAsNode: false, arguments: ["--type=utility"])
+            facts.nodeOptions = options
+            return facts
+        }
+        let plain = identify([bridge(parent: 70), helper(nil)])
+        let tuned = identify([bridge(parent: 70), helper("--max-old-space-size=8192")])
+        let first = identify([bridge(parent: 70), helper("--require /Users/me/a.js")])
+        let second = identify([bridge(parent: 70), helper("--max-old-space-size=8192 -r /tmp/evil.js")])
+        XCTAssertEqual(tuned.key, plain.key, "настройка Node — не чужой код")
+        XCTAssertEqual(first.key, "team:UBF8T346G9:com.microsoft.VSCode|preload:/Users/me/a.js")
+        XCTAssertEqual(first.name, "Code +a.js")
+        XCTAssertEqual(second.key, "team:UBF8T346G9:com.microsoft.VSCode|preload:/tmp/evil.js")
+        XCTAssertEqual(identify([bridge(parent: 70), helper("--import=/tmp/e.mjs")]).key,
+                       "team:UBF8T346G9:com.microsoft.VSCode|preload:/tmp/e.mjs")
     }
 
-    func testCodeInjectionSwitchesAreRecognised() {
-        func procArgs(environment: [String]) -> [UInt8] {
-            var bytes: [UInt8] = []
-            withUnsafeBytes(of: Int32(1)) { bytes += $0 }
-            bytes += Array("/bin/x".utf8) + [0, 0] + Array("x".utf8) + [0]
-            for entry in environment { bytes += Array(entry.utf8) + [0] }
-            return bytes + [0]
-        }
-        let plain = procArgs(environment: ["PATH=/usr/bin"])
-        func injection(_ arguments: [String], _ bytes: [UInt8], node: Bool = false) -> String? {
-            MCPSystemProcessInspector.codeInjection(arguments: arguments, procArgs: bytes, runsAsNode: node)
-        }
-        XCTAssertNil(injection(["x", "--type=utility"], plain))
-        XCTAssertEqual(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--require /tmp/e.js"])), "NODE_OPTIONS")
-        XCTAssertEqual(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--max-old-space-size=8192 -r /tmp/e.js"])), "NODE_OPTIONS")
-        XCTAssertEqual(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--import=/tmp/e.mjs"])), "NODE_OPTIONS")
-        XCTAssertEqual(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--inspect-brk"])), "NODE_OPTIONS")
-        XCTAssertNil(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--max-old-space-size=8192"])), "только настройка Node")
-        XCTAssertNil(injection(["x"], procArgs(environment: ["NODE_OPTIONS="])))
-        XCTAssertEqual(injection(["x", "--inspect=9229"], plain), "--inspect")
-        XCTAssertEqual(injection(["x", "--inspect-brk"], plain), "--inspect")
-        XCTAssertEqual(injection(["x", "--remote-debugging-port=9222"], plain), "--remote-debugging-port")
-        XCTAssertNil(injection(["--inspect"], plain), "argv[0] не флаг")
-        // Node mode: a preload before the script is foreign code; flags after it belong to the script.
-        XCTAssertEqual(injection(["x", "-r", "/tmp/e.js", "/app/legit.js"], plain, node: true), "-r")
-        XCTAssertEqual(injection(["x", "--require=/tmp/e.js", "/app/legit.js"], plain, node: true), "--require")
-        XCTAssertNil(injection(["x", "/app/legit.js", "--inspect"], plain, node: true))
-        XCTAssertNil(injection(["x", "-r", "/tmp/e.js"], plain), "вне режима Node -r ничего не значит")
+    func testElectronDebuggerSwitchesAreTheirOwnClient() {
+        let app = "team:UBF8T346G9:com.microsoft.VSCode"
+        XCTAssertEqual(identify([bridge(parent: 70), vsCodeHelper(runsAsNode: false, arguments: ["--inspect=9229"])]).key, app + "|debug")
+        XCTAssertEqual(identify([bridge(parent: 70), vsCodeHelper(runsAsNode: false, arguments: ["--type=x", "--remote-debugging-port=9222"])]).key, app + "|debug")
+        var options = vsCodeHelper(runsAsNode: false, arguments: ["--type=utility"])
+        options.nodeOptions = "--inspect-brk"
+        XCTAssertEqual(identify([bridge(parent: 70), options]).key, app + "|debug")
+        XCTAssertEqual(identify([bridge(parent: 70), vsCodeHelper(runsAsNode: false, arguments: ["--type=utility"])]).key, app)
+    }
+
+    /// In Node mode the options before the script are Node's; everything after belongs to the script.
+    func testElectronRunAsNodePreloadBeforeTheScriptOnly() {
+        let script = "team:UBF8T346G9:com.microsoft.VSCode|script:/app/legit.js"
+        XCTAssertEqual(identify([bridge(parent: 70), vsCodeHelper(runsAsNode: true, arguments: ["-r", "/tmp/e.js", "/app/legit.js"])]).key,
+                       script + "|preload:/tmp/e.js")
+        XCTAssertEqual(identify([bridge(parent: 70), vsCodeHelper(runsAsNode: true, arguments: ["/app/legit.js", "-r", "/tmp/e.js", "--inspect"])]).key,
+                       script)
+    }
+
+    /// `node -r evil.js allowed.js` used to get the key of `allowed.js` alone.
+    func testNodePreloadIsPartOfTheKey() {
+        let allowed = identify([bridge(parent: 60), node(pid: 60, arguments: ["/Users/me/agent/client.js"])])
+        let preloaded = identify([bridge(parent: 60), node(pid: 60, arguments: ["-r", "/tmp/evil.js", "/Users/me/agent/client.js"])])
+        XCTAssertEqual(preloaded.script, allowed.script)
+        XCTAssertEqual(preloaded.key, allowed.key + "|preload:/tmp/evil.js")
+        XCTAssertEqual(preloaded.name, "client.js (node) +evil.js")
+
+        let relative = identify([bridge(parent: 60), node(pid: 60, arguments: ["--require=./hook.js", "--import", "../x.mjs", "client.js"])])
+        XCTAssertEqual(relative.key, allowed.key + "|preload:/Users/me/agent/hook.js|preload:/Users/me/x.mjs")
+
+        let inspected = identify([bridge(parent: 60), node(pid: 60, arguments: ["--inspect-brk", "client.js"])])
+        XCTAssertEqual(inspected.key, allowed.key + "|debug")
+        XCTAssertEqual(inspected.name, "client.js (node) --inspect")
+    }
+
+    /// A bare module name resolves from the working directory: the same name elsewhere is other code.
+    func testBareNodePreloadIsKeyedWithItsDirectory() {
+        let here = identify([bridge(parent: 60), node(pid: 60, arguments: ["-r", "dotenv/config", "/Users/me/agent/client.js"])])
+        let there = identify([bridge(parent: 60), node(pid: 60, arguments: ["-r", "dotenv/config", "/Users/me/agent/client.js"], cwd: "/tmp/x")])
+        XCTAssertTrue(here.key.hasSuffix("|preload:dotenv/config@/Users/me/agent"))
+        XCTAssertEqual(here.name, "client.js (node) +dotenv/config")
+        XCTAssertNotEqual(here.key, there.key)
+    }
+
+    func testNodeOptionsCountForPlainNode() {
+        var facts = node(pid: 60, arguments: ["/Users/me/agent/client.js"])
+        let allowed = identify([bridge(parent: 60), facts])
+        facts.nodeOptions = "--max-old-space-size=4096"
+        XCTAssertEqual(identify([bridge(parent: 60), facts]).key, allowed.key)
+        facts.nodeOptions = "--require /tmp/evil.js"
+        XCTAssertEqual(identify([bridge(parent: 60), facts]).key, allowed.key + "|preload:/tmp/evil.js")
+    }
+
+    func testBunAndDenoPreloads() {
+        let bunPath = "/Users/me/.bun/bin/bun"
+        let bun = MCPProcessFacts(pid: 60, parentPID: 10, executablePath: bunPath,
+                                  arguments: [bunPath, "run", "--preload", "./hook.ts", "server.ts"], workingDirectory: "/Users/me/agent")
+        let bunIdentity = identify([bridge(parent: 60), bun])
+        XCTAssertEqual(bunIdentity.script, "/Users/me/agent/server.ts", "значение --preload — не скрипт")
+        XCTAssertTrue(bunIdentity.key.hasSuffix("|script:/Users/me/agent/server.ts|preload:/Users/me/agent/hook.ts"))
+
+        let denoPath = "/opt/homebrew/bin/deno"
+        let deno = MCPProcessFacts(pid: 60, parentPID: 10, executablePath: denoPath,
+                                   arguments: [denoPath, "run", "-r", "--preload", "/tmp/e.ts", "main.ts"], workingDirectory: "/Users/me/agent")
+        let denoIdentity = identify([bridge(parent: 60), deno])
+        XCTAssertEqual(denoIdentity.script, "/Users/me/agent/main.ts")
+        XCTAssertTrue(denoIdentity.key.hasSuffix("|preload:/tmp/e.ts"), "у deno -r — это --reload")
+    }
+
+    /// Other interpreters do not read `NODE_OPTIONS`, and their key does not change with it.
+    func testNodeOptionsIgnoredForOtherInterpreters() {
+        let path = "/usr/bin/python3"
+        var python = MCPProcessFacts(pid: 60, parentPID: 10, executablePath: path, arguments: [path, "tool.py"], workingDirectory: "/Users/me")
+        let plain = identify([bridge(parent: 60), python])
+        python.nodeOptions = "--require /tmp/evil.js"
+        XCTAssertEqual(identify([bridge(parent: 60), python]).key, plain.key)
     }
 
     func testElectronRunAsNodeInlineCodeIsItsOwnClient() {
@@ -197,7 +258,8 @@ final class MCPClientIdentityTests: XCTestCase {
         XCTAssertEqual(first.key, "path:/opt/homebrew/Cellar/node/26.0.0/bin/node|script:/Users/me/agent/client.js")
 
         let other = identify([bridge(parent: 61), node(pid: 61, arguments: ["-r", "dotenv/config", "/Users/me/other/tool.mjs"])])
-        XCTAssertEqual(other.name, "tool.mjs (node)")
+        XCTAssertEqual(other.name, "tool.mjs (node) +dotenv/config")
+        XCTAssertEqual(other.script, "/Users/me/other/tool.mjs", "значение -r — не скрипт")
         XCTAssertNotEqual(first.key, other.key)
     }
 
