@@ -2273,9 +2273,18 @@ final class MCPCalendarToolsTests: XCTestCase {
     func testConfirmationPanelAlwaysShowsExternalAttendees() {
         let internalPeople = (0..<12).map { MCPMeetingProposal.Attendee(email: "p\($0)@corp.ru", name: nil, isExternal: false) }
         let outsider = MCPMeetingProposal.Attendee(email: "x@evil.com", name: nil, isExternal: true)
-        let visible = MCPMeetingConfirmationView.visibleAttendees(internalPeople + [outsider])
+        let visible = MCPMeetingConfirmationView.visibleAttendees(internalPeople + [outsider], externalCheckAvailable: true)
         XCTAssertEqual(visible.count, MCPMeetingConfirmationView.visibleAttendeeLimit)
         XCTAssertEqual(visible.first, outsider)
+    }
+
+    /// Without the user's domain nobody is marked external, so an outsider placed ninth would
+    /// otherwise hide behind "and N more".
+    func testConfirmationPanelShowsEveryAttendeeWithoutExternalCheck() {
+        let people = (0..<12).map { MCPMeetingProposal.Attendee(email: "p\($0)@corp.ru", name: nil, isExternal: false) }
+            + [MCPMeetingProposal.Attendee(email: "x@evil.com", name: nil, isExternal: false)]
+        let visible = MCPMeetingConfirmationView.visibleAttendees(people, externalCheckAvailable: false)
+        XCTAssertEqual(visible, people)
     }
 }
 

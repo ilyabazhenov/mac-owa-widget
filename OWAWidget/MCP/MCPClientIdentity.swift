@@ -39,6 +39,12 @@ struct MCPProcessFacts: Equatable, Sendable {
     /// The outermost `.app` around the executable: "ImpAgent Helper" reports as "ImpAgent".
     var appBundleIdentifier: String?
     var appName: String?
+    /// An Electron binary started with `ELECTRON_RUN_AS_NODE`: it is plain Node running whatever
+    /// script its arguments name, under the signature of the app it ships in.
+    var electronRunsAsNode = false
+    /// An Electron binary told to run code beyond its own app: `NODE_OPTIONS` set, or a debugger
+    /// port opened with `--inspect…` / `--remote-debugging-…`. Names the switch.
+    var electronCodeInjection: String?
 }
 
 protocol MCPProcessInspecting: Sendable {
@@ -93,11 +99,17 @@ enum MCPClientIdentifier {
     }
 
     static func identity(of process: MCPProcessFacts, kind: MCPPeerKind) -> MCPClientIdentity {
-        let codeKey: String
+        var codeKey: String
         if let team = process.teamIdentifier, !team.isEmpty {
             codeKey = "team:\(team):\(process.appBundleIdentifier ?? process.signingIdentifier ?? process.executablePath)"
         } else {
             codeKey = "path:\(process.executablePath)"
+        }
+        // A process on the socket without the bridge never shares a key with a client that came
+        // through it. Real clients start the bridge; one that skips it gets its own question
+        // rather than the permission the user gave the app it claims to be.
+        if kind == .direct {
+            codeKey += "|direct"
         }
 
         let executableName = URL(fileURLWithPath: process.executablePath).lastPathComponent
@@ -235,7 +247,16 @@ enum MCPInterpreter {
     }
 
     static func invocation(of process: MCPProcessFacts) -> Invocation {
-        guard let family = family(ofExecutable: process.executablePath) else { return .notInterpreter }
+        // Code handed to an Electron app from outside (`NODE_OPTIONS=--require …`, a debugger
+        // port): whatever runs is not the app's own, so it never shares the app's key.
+        if let injection = process.electronCodeInjection {
+            return .inline(injection)
+        }
+        // `ELECTRON_RUN_AS_NODE` turns any Electron app's binary (VS Code, Cursor, their helpers)
+        // into Node, signed by that app's developer. Without this its script would go unseen and
+        // it would inherit the permission given to the app itself.
+        let detected = process.electronRunsAsNode ? .node : family(ofExecutable: process.executablePath)
+        guard let family = detected else { return .notInterpreter }
         var arguments = Array(process.arguments.dropFirst())
         if family == .bun || family == .deno, arguments.first == "run" {
             arguments.removeFirst()

@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import OWAWidget
 
@@ -43,7 +44,7 @@ final class CalendarServiceAccountPersistenceTests: XCTestCase {
         let secureStore = SecureStore(
             directory: directory,
             keyProvider: keyAvailable
-                ? InMemorySecureStoreKeyProvider()
+                ? InMemorySecureStoreKeyProvider(key: key)
                 : UnavailableSecureStoreKeyProvider()
         )
         return CalendarService(
@@ -53,16 +54,21 @@ final class CalendarServiceAccountPersistenceTests: XCTestCase {
             notificationService: SilentNotificationService(),
             customMeetingReminders: SilentMeetingReminderController(),
             loadPersistedAccounts: true,
-            startBackgroundTasks: false
+            startBackgroundTasks: false,
+            forgetPassword: { [forgotten] id in forgotten.append(id) }
         )
     }
+
+    private let forgotten = ForgottenPasswords()
+    /// One key for the seeded container and the service, so a service with the key can read it.
+    private let key = SymmetricKey(size: .bits256)
 
     private func seedLegacyAccount() throws {
         defaults.set(try JSONEncoder().encode([makeAccount()]), forKey: legacyAccountsKey)
     }
 
     private func seedEncryptedAccount() {
-        let writable = SecureStore(directory: directory, keyProvider: InMemorySecureStoreKeyProvider())
+        let writable = SecureStore(directory: directory, keyProvider: InMemorySecureStoreKeyProvider(key: key))
         let store = CalendarService.makeAccountStore(secureStore: writable, defaults: defaults)
         XCTAssertTrue(store.save([makeAccount()]))
     }
@@ -114,6 +120,46 @@ final class CalendarServiceAccountPersistenceTests: XCTestCase {
             defaults.data(forKey: legacyAccountsKey),
             "открытую копию нельзя удалять, пока зашифрованная не записана"
         )
+    }
+
+    // MARK: - Legacy accounts do not get the saved password
+
+    // The password is found by account id, and the id is readable from the Keychain item without
+    // a prompt. A process that deletes `accounts.enc` and writes the old cleartext key with that
+    // id and its own server would otherwise receive the domain password on the next sync.
+
+    func testAccountsMigratedFromLegacyKeyLoseSavedPassword() throws {
+        try seedLegacyAccount()
+        let service = makeService(keyAvailable: true)
+
+        XCTAssertEqual(service.accounts.map(\.email), ["user@example.com"])
+        XCTAssertNil(defaults.data(forKey: legacyAccountsKey), "миграция прошла")
+        XCTAssertEqual(forgotten.ids, [makeAccount().id])
+    }
+
+    func testAccountsRescuedByLegacyCopyLoseSavedPassword() throws {
+        seedEncryptedAccount()
+        try seedLegacyAccount()
+        _ = makeService(keyAvailable: false)
+
+        XCTAssertEqual(forgotten.ids, [makeAccount().id])
+    }
+
+    func testAccountsFromEncryptedStoreKeepSavedPassword() {
+        seedEncryptedAccount()
+        let service = makeService(keyAvailable: true)
+
+        XCTAssertEqual(service.accounts.count, 1)
+        XCTAssertTrue(forgotten.ids.isEmpty)
+    }
+
+    func testAccountWithoutPasswordIsNotTouchedWhenMigrated() throws {
+        var account = makeAccount()
+        account.accountType = .eventKit
+        defaults.set(try JSONEncoder().encode([account]), forKey: legacyAccountsKey)
+        _ = makeService(keyAvailable: true)
+
+        XCTAssertTrue(forgotten.ids.isEmpty)
     }
 
     // MARK: - Writing
@@ -171,6 +217,55 @@ final class CalendarServiceAccountPersistenceTests: XCTestCase {
         XCTAssertThrowsError(try service.updateAccount(updated, newPassword: nil)) { error in
             XCTAssertEqual(error as? CalendarServiceError, .passwordRequiredForNewServer)
         }
+    }
+
+    // MARK: - The Keychain secret names its server
+
+    // The account store can be forged by any process of the user; the binding inside the Keychain
+    // secret cannot. A password goes only to the server and login it was typed for.
+
+    func testBoundPasswordIsUsedForItsOwnServer() {
+        let account = makeAccount()
+        let binding = CalendarService.credentialBinding(of: account)
+        XCTAssertEqual(binding, "mail.example.com:443|user@example.com")
+        XCTAssertEqual(CalendarService.use(of: StoredPassword(password: "p", binding: binding), for: account), .use("p"))
+
+        var sameServer = account
+        sameServer.serverURL = "MAIL.example.com./owa"
+        sameServer.email = " User@Example.com "
+        XCTAssertEqual(CalendarService.use(of: StoredPassword(password: "p", binding: binding), for: sameServer), .use("p"))
+    }
+
+    func testBoundPasswordIsRefusedForAnotherServerPortOrLogin() {
+        let original = makeAccount()
+        let stored = StoredPassword(password: "p", binding: CalendarService.credentialBinding(of: original))
+
+        var otherServer = original
+        otherServer.serverURL = "https://attacker.example.net"
+        XCTAssertEqual(CalendarService.use(of: stored, for: otherServer), .refuse)
+
+        var otherPort = original
+        otherPort.serverURL = "https://mail.example.com:4443"
+        XCTAssertEqual(CalendarService.use(of: stored, for: otherPort), .refuse)
+
+        var otherLogin = original
+        otherLogin.email = "someone@example.com"
+        XCTAssertEqual(CalendarService.use(of: stored, for: otherLogin), .refuse)
+    }
+
+    func testUnboundPasswordIsBoundToTheAccountOnFirstUse() {
+        let account = makeAccount()
+        XCTAssertEqual(
+            CalendarService.use(of: StoredPassword(password: "p", binding: nil), for: account),
+            .useAndBind("p", binding: "mail.example.com:443|user@example.com")
+        )
+    }
+
+    func testAccountWithoutServerIsNotBound() {
+        var account = makeAccount()
+        account.accountType = .googleCalendar
+        XCTAssertNil(CalendarService.credentialBinding(of: account))
+        XCTAssertEqual(CalendarService.use(of: StoredPassword(password: "p", binding: nil), for: account), .use("p"))
     }
 
     func testStoredPasswordAppliesWhileServerAndLoginStayTheSame() {
@@ -247,4 +342,22 @@ final class SilentMeetingReminderController: CustomMeetingReminderControlling {
         localization: NotificationLocalization,
         sound: MeetingReminderSound
     ) {}
+}
+
+
+private final class ForgottenPasswords: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [UUID] = []
+
+    var ids: [UUID] {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    func append(_ id: UUID) {
+        lock.lock()
+        stored.append(id)
+        lock.unlock()
+    }
 }

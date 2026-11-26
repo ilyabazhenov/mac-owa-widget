@@ -1,6 +1,47 @@
 import Foundation
 import Security
 
+/// A saved password and the server it was typed for.
+struct StoredPassword: Equatable, Sendable {
+    var password: String
+    /// `nil` for an item written before bindings existed, or for an account type with no server.
+    var binding: String?
+}
+
+/// What the Keychain item holds: the password and, inside the same secret, the server and login
+/// it was typed for.
+///
+/// The password is found by account id, and the id is readable from the item's attributes with no
+/// prompt. Everything else the app knows about an account — its server above all — sits in files
+/// and keys any process of the user can rewrite. Inside the secret the binding is out of their
+/// reach: they can neither read the item nor change it without destroying the password. So a
+/// forged account that points this id at another server finds a binding that does not match, and
+/// the password stays where it is.
+enum KeychainPasswordFormat {
+    /// A NUL cannot begin a password typed into a text field, so an older bare password never
+    /// reads as bound.
+    private static let prefix: [UInt8] = [0] + Array("owaw-bound-1".utf8) + [0]
+
+    static func encode(_ stored: StoredPassword) -> Data? {
+        guard let binding = stored.binding else { return stored.password.data(using: .utf8) }
+        guard !binding.utf8.contains(0) else { return nil }
+        return Data(prefix + Array(binding.utf8) + [0] + Array(stored.password.utf8))
+    }
+
+    static func decode(_ data: Data) -> StoredPassword? {
+        let bytes = [UInt8](data)
+        guard bytes.starts(with: prefix) else {
+            return String(data: data, encoding: .utf8).map { StoredPassword(password: $0, binding: nil) }
+        }
+        let rest = bytes.dropFirst(prefix.count)
+        guard let separator = rest.firstIndex(of: 0),
+              let binding = String(bytes: rest[..<separator], encoding: .utf8),
+              let password = String(bytes: rest[(separator + 1)...], encoding: .utf8)
+        else { return nil }
+        return StoredPassword(password: password, binding: binding)
+    }
+}
+
 struct KeychainService {
     static let service = "com.owawidget.OWAWidget"
 
@@ -14,12 +55,16 @@ struct KeychainService {
     /// 2026-10-19). Updating in place would write the new password into such an item, readable by
     /// whoever its ACL trusts. A fresh add always gets our ACL, and a duplicate after a successful
     /// delete is reported, never retried as an update.
+    ///
+    /// `binding` names the server and login the password was typed for (see
+    /// ``KeychainPasswordFormat``); `nil` stores the bare password, for account types with no server.
     static func save(
         password: String,
+        binding: String?,
         accountID: UUID,
         calls: KeychainWriteCalls = .system
     ) throws {
-        guard let data = password.data(using: .utf8) else {
+        guard let data = KeychainPasswordFormat.encode(StoredPassword(password: password, binding: binding)) else {
             throw KeychainError.encodingFailed
         }
 
@@ -70,7 +115,28 @@ struct KeychainService {
         DiagnosticLog.event("Keychain save item=accountPassword id=\(logID) delete=\(deleteStatus) saved")
     }
 
-    static func load(accountID: UUID) throws -> String {
+    /// Adds a binding to an item read a moment ago that has none: written by a build from before
+    /// bindings existed.
+    ///
+    /// Delete-then-add, like ``save(password:binding:accountID:calls:)``, not an update in place.
+    /// Between the read and the write any process of the user can delete our item and plant its
+    /// own under the name, with an ACL that trusts itself. An update would write the real password
+    /// into that item; a persistent reference does not tell the two apart, because in the
+    /// file-based keychain it is built from the item's attributes (verified on a probe 2026-11-27:
+    /// an update by the old reference changed the planted item). A fresh add always gets our ACL.
+    ///
+    /// The cost: if the add fails after the delete, the saved password is gone. This launch still
+    /// uses the one in memory, and the next shows the account as needing a password.
+    static func bind(
+        _ stored: StoredPassword,
+        accountID: UUID,
+        calls: KeychainWriteCalls = .system
+    ) throws {
+        guard let binding = stored.binding else { throw KeychainError.encodingFailed }
+        try save(password: stored.password, binding: binding, accountID: accountID, calls: calls)
+    }
+
+    static func load(accountID: UUID) throws -> StoredPassword {
         // The id prefix tells a live item apart from one left behind by a deleted account, which
         // is the only way to spot orphans without decrypting the account store.
         DiagnosticLog.event("Keychain access item=accountPassword id=\(accountID.uuidString.prefix(8))")
@@ -87,11 +153,11 @@ struct KeychainService {
 
         guard status == errSecSuccess,
               let data = result as? Data,
-              let password = String(data: data, encoding: .utf8)
+              let stored = KeychainPasswordFormat.decode(data)
         else {
             throw KeychainError.notFound
         }
-        return password
+        return stored
     }
 
     static func delete(accountID: UUID) throws {

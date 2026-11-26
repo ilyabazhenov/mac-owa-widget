@@ -49,6 +49,19 @@ final class SecureCodableStore<Value: Codable>: @unchecked Sendable {
         return storedLoadOutcome
     }
 
+    /// Whether a value this process loaded came from the cleartext `UserDefaults` key: migrated
+    /// across in this run, or read from it directly. Sticky for the process.
+    ///
+    /// Callers that attach secrets to the value need this. The legacy key is in a plist any
+    /// process of the user can write, and "first run after the move" cannot be told apart from
+    /// "someone deleted the container and wrote the old key": both migrate the same way.
+    var servedLegacyValue: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedServedLegacy
+    }
+    private var storedServedLegacy = false
+
     init(
         name: String,
         legacyKey: String?,
@@ -74,7 +87,7 @@ final class SecureCodableStore<Value: Codable>: @unchecked Sendable {
 
         do {
             // No container at all: nothing has been stored yet under this name.
-            guard let data = try store.read(name) else { return record(.ok, legacyValue()) }
+            guard let data = try store.read(name) else { return record(.ok, legacyValue(), fromLegacy: true) }
             // Decrypts but does not decode — written by a schema this build cannot read. The
             // bytes are still there, so this is emphatically not an empty store.
             guard let decoded = try? decoder.decode(Value.self, from: data) else {
@@ -89,14 +102,15 @@ final class SecureCodableStore<Value: Codable>: @unchecked Sendable {
             case .fallBackToLegacy:
                 // The cleartext copy still standing means the value survived after all.
                 guard let legacy = legacyValue() else { return record(.unreadable, nil) }
-                return record(.ok, legacy)
+                return record(.ok, legacy, fromLegacy: true)
             }
         }
     }
 
-    private func record(_ outcome: LoadOutcome, _ value: Value?) -> Value? {
+    private func record(_ outcome: LoadOutcome, _ value: Value?, fromLegacy: Bool = false) -> Value? {
         lock.lock()
         storedLoadOutcome = outcome
+        if fromLegacy, value != nil { storedServedLegacy = true }
         lock.unlock()
         return value
     }
@@ -153,6 +167,7 @@ final class SecureCodableStore<Value: Codable>: @unchecked Sendable {
                 return
             }
             defaults.removeObject(forKey: legacyKey)
+            storedServedLegacy = true
             DiagnosticLog.event("SecureStore migrated store=\(name) bytes=\(legacyData.count)")
         } catch {
             DiagnosticLog.event("SecureStore migration failed store=\(name)")

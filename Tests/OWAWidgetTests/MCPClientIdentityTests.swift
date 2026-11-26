@@ -70,8 +70,124 @@ final class MCPClientIdentityTests: XCTestCase {
         let identity = identify([intruder, claudeCode()], peer: 200, kind: .direct)
         XCTAssertEqual(identity.name, "fake-bridge")
         XCTAssertEqual(identity.kind, .direct)
-        XCTAssertEqual(identity.key, "path:/tmp/x/fake-bridge")
+        XCTAssertEqual(identity.key, "path:/tmp/x/fake-bridge|direct")
         XCTAssertEqual(identity.pid, 200)
+    }
+
+    /// A process that skips the bridge must not reuse the permission given to the app it is
+    /// signed as: a script under VS Code's own helper is not VS Code.
+    func testDirectConnectionNeverSharesKeyWithBridgeClient() {
+        let viaBridge = identify([bridge(parent: 50), claudeCode()])
+        let direct = identify([claudeCode(pid: 50)], peer: 50, kind: .direct)
+        XCTAssertEqual(direct.name, viaBridge.name)
+        XCTAssertNotEqual(direct.key, viaBridge.key)
+    }
+
+    func testStaleBridgeKeepsTheBridgeKey() {
+        let fresh = identify([bridge(parent: 50), claudeCode()])
+        let stale = identify([bridge(parent: 50), claudeCode()], kind: .staleBridge)
+        XCTAssertEqual(stale.key, fresh.key)
+    }
+
+    private func vsCodeHelper(pid: pid_t = 70, runsAsNode: Bool, arguments: [String]) -> MCPProcessFacts {
+        let path = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)"
+        var facts = MCPProcessFacts(pid: pid, parentPID: 10, executablePath: path, arguments: [path] + arguments,
+                                    workingDirectory: "/Users/me/x", teamIdentifier: "UBF8T346G9",
+                                    signingIdentifier: "com.github.Electron.helper",
+                                    appBundleIdentifier: "com.microsoft.VSCode", appName: "Code")
+        facts.electronRunsAsNode = runsAsNode
+        return facts
+    }
+
+    func testElectronRunAsNodeScriptIsItsOwnClient() {
+        let app = identify([bridge(parent: 70), vsCodeHelper(runsAsNode: false, arguments: ["--type=utility"])])
+        let script = identify([bridge(parent: 70), vsCodeHelper(runsAsNode: true, arguments: ["evil.js"])])
+        XCTAssertEqual(app.key, "team:UBF8T346G9:com.microsoft.VSCode")
+        XCTAssertEqual(script.key, "team:UBF8T346G9:com.microsoft.VSCode|script:/Users/me/x/evil.js")
+        XCTAssertEqual(script.script, "/Users/me/x/evil.js")
+        XCTAssertEqual(script.name, "evil.js (Code Helper (Plugin))")
+    }
+
+    /// A copy of the app with an edited script keeps a valid binary signature: the kernel checks
+    /// executable pages, not resources. Keyed by path within the bundle, the copy would inherit
+    /// the permission; keyed by the full path, it gets its own question.
+    func testElectronScriptKeyKeepsTheFullPath() {
+        let original = "/Applications/Visual Studio Code.app/Contents/Resources/app/out/bootstrap-fork.js"
+        let copy = "/private/tmp/Visual Studio Code.app/Contents/Resources/app/out/bootstrap-fork.js"
+        let a = identify([bridge(parent: 70), vsCodeHelper(runsAsNode: true, arguments: [original])])
+        let b = identify([bridge(parent: 70), vsCodeHelper(runsAsNode: true, arguments: [copy])])
+        XCTAssertEqual(a.key, "team:UBF8T346G9:com.microsoft.VSCode|script:" + original)
+        XCTAssertNotEqual(a.key, b.key)
+    }
+
+    func testElectronWithInjectedCodeIsItsOwnClient() {
+        var helper = vsCodeHelper(runsAsNode: false, arguments: ["--type=utility"])
+        helper.electronCodeInjection = "NODE_OPTIONS"
+        let identity = identify([bridge(parent: 70), helper])
+        XCTAssertEqual(identity.key, "team:UBF8T346G9:com.microsoft.VSCode|inline")
+        XCTAssertNotEqual(identity.key, identify([bridge(parent: 70), vsCodeHelper(runsAsNode: false, arguments: ["--type=utility"])]).key)
+    }
+
+    func testCodeInjectionSwitchesAreRecognised() {
+        func procArgs(environment: [String]) -> [UInt8] {
+            var bytes: [UInt8] = []
+            withUnsafeBytes(of: Int32(1)) { bytes += $0 }
+            bytes += Array("/bin/x".utf8) + [0, 0] + Array("x".utf8) + [0]
+            for entry in environment { bytes += Array(entry.utf8) + [0] }
+            return bytes + [0]
+        }
+        let plain = procArgs(environment: ["PATH=/usr/bin"])
+        func injection(_ arguments: [String], _ bytes: [UInt8], node: Bool = false) -> String? {
+            MCPSystemProcessInspector.codeInjection(arguments: arguments, procArgs: bytes, runsAsNode: node)
+        }
+        XCTAssertNil(injection(["x", "--type=utility"], plain))
+        XCTAssertEqual(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--require /tmp/e.js"])), "NODE_OPTIONS")
+        XCTAssertEqual(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--max-old-space-size=8192 -r /tmp/e.js"])), "NODE_OPTIONS")
+        XCTAssertEqual(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--import=/tmp/e.mjs"])), "NODE_OPTIONS")
+        XCTAssertEqual(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--inspect-brk"])), "NODE_OPTIONS")
+        XCTAssertNil(injection(["x"], procArgs(environment: ["NODE_OPTIONS=--max-old-space-size=8192"])), "только настройка Node")
+        XCTAssertNil(injection(["x"], procArgs(environment: ["NODE_OPTIONS="])))
+        XCTAssertEqual(injection(["x", "--inspect=9229"], plain), "--inspect")
+        XCTAssertEqual(injection(["x", "--inspect-brk"], plain), "--inspect")
+        XCTAssertEqual(injection(["x", "--remote-debugging-port=9222"], plain), "--remote-debugging-port")
+        XCTAssertNil(injection(["--inspect"], plain), "argv[0] не флаг")
+        // Node mode: a preload before the script is foreign code; flags after it belong to the script.
+        XCTAssertEqual(injection(["x", "-r", "/tmp/e.js", "/app/legit.js"], plain, node: true), "-r")
+        XCTAssertEqual(injection(["x", "--require=/tmp/e.js", "/app/legit.js"], plain, node: true), "--require")
+        XCTAssertNil(injection(["x", "/app/legit.js", "--inspect"], plain, node: true))
+        XCTAssertNil(injection(["x", "-r", "/tmp/e.js"], plain), "вне режима Node -r ничего не значит")
+    }
+
+    func testElectronRunAsNodeInlineCodeIsItsOwnClient() {
+        let inline = identify([bridge(parent: 70), vsCodeHelper(runsAsNode: true, arguments: ["-e", "require('net')"])])
+        XCTAssertEqual(inline.key, "team:UBF8T346G9:com.microsoft.VSCode|inline")
+    }
+
+    func testEnvironmentLookupReadsOnlyPastTheArguments() {
+        func procArgs(arguments: [String], environment: [String]) -> [UInt8] {
+            var bytes: [UInt8] = []
+            withUnsafeBytes(of: Int32(arguments.count)) { bytes += $0 }
+            bytes += Array("/bin/x".utf8) + [0, 0]
+            for argument in arguments { bytes += Array(argument.utf8) + [0] }
+            for entry in environment { bytes += Array(entry.utf8) + [0] }
+            return bytes + [0]
+        }
+        let name = "ELECTRON_RUN_AS_NODE"
+        XCTAssertTrue(MCPSystemProcessInspector.environmentHasNonEmpty(
+            name, in: procArgs(arguments: ["x"], environment: ["PATH=/usr/bin", "ELECTRON_RUN_AS_NODE=1"])))
+        XCTAssertFalse(MCPSystemProcessInspector.environmentHasNonEmpty(
+            name, in: procArgs(arguments: ["x"], environment: ["ELECTRON_RUN_AS_NODE="])), "пустое значение Electron не включает")
+        XCTAssertFalse(MCPSystemProcessInspector.environmentHasNonEmpty(
+            name, in: procArgs(arguments: ["x", "ELECTRON_RUN_AS_NODE=1"], environment: ["PATH=/usr/bin"])), "аргумент — не окружение")
+        XCTAssertFalse(MCPSystemProcessInspector.environmentHasNonEmpty(
+            name, in: procArgs(arguments: ["x"], environment: ["ELECTRON_RUN_AS_NODE_X=1"])))
+        XCTAssertFalse(MCPSystemProcessInspector.environmentHasNonEmpty(name, in: []))
+    }
+
+    func testOnlyElectronAppsHonourRunAsNode() {
+        XCTAssertTrue(MCPSystemProcessInspector.isElectron("/Users/me/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"))
+        XCTAssertFalse(MCPSystemProcessInspector.isElectron("/opt/homebrew/bin/node"))
+        XCTAssertFalse(MCPSystemProcessInspector.isElectron("/System/Applications/Calendar.app/Contents/MacOS/Calendar"))
     }
 
     func testInterpreterScriptIsPartOfNameAndKey() {

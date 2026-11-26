@@ -152,6 +152,9 @@
 "popover.quit" = "Quit";
 "popover.accounts.unreadable.title" = "Couldn't read your accounts";
 "popover.accounts.unreadable.subtitle" = "Your data is still here, but the app was not granted Keychain access. Allow it and press Try Again. Do not re-add the account — that would overwrite what is saved.";
+"popover.password.needed.one" = "Enter the password for “%@” in Settings";
+"popover.password.needed.many" = "Enter passwords for %d accounts in Settings";
+"popover.password.needed.action" = "Settings";
 "popover.open.settings" = "Open Settings";
 "popover.retry" = "Retry";
 "popover.retry.help" = "Retry sync without re-entering the password";

@@ -142,8 +142,17 @@ struct MCPSystemProcessInspector: MCPProcessInspecting {
     func facts(for pid: pid_t) -> MCPProcessFacts? {
         guard pid > 0, let path = Self.executablePath(pid), let parent = Self.parentPID(pid) else { return nil }
         var facts = MCPProcessFacts(pid: pid, parentPID: parent, executablePath: path)
-        facts.arguments = Self.arguments(pid)
+        let procArgs = Self.procArgs(pid)
+        facts.arguments = Self.parseProcArgs(procArgs)
         facts.workingDirectory = Self.workingDirectory(pid)
+        if Self.isElectron(path) {
+            facts.electronRunsAsNode = Self.environmentHasNonEmpty("ELECTRON_RUN_AS_NODE", in: procArgs)
+            facts.electronCodeInjection = Self.codeInjection(
+                arguments: facts.arguments,
+                procArgs: procArgs,
+                runsAsNode: facts.electronRunsAsNode
+            )
+        }
         if let info = MCPCodeSignature.runningProcessInfo(pid: pid) {
             facts.teamIdentifier = info.team
             facts.signingIdentifier = info.identifier
@@ -180,16 +189,95 @@ struct MCPSystemProcessInspector: MCPProcessInspecting {
         return path.isEmpty ? nil : path
     }
 
-    /// `argv` from KERN_PROCARGS2: argc, the exec path, padding, then the arguments.
-    static func arguments(_ pid: pid_t) -> [String] {
+    /// Raw KERN_PROCARGS2: argc, the exec path, padding, the arguments, then the environment the
+    /// process was started with.
+    static func procArgs(_ pid: pid_t) -> [UInt8] {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return [] }
         var buffer = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return [] }
-        return parseProcArgs(Array(buffer.prefix(size)))
+        return Array(buffer.prefix(size))
     }
 
+    /// Whether the start-up environment sets `name` to a non-empty value, which is what Electron
+    /// checks.
+    static func environmentHasNonEmpty(_ name: String, in bytes: [UInt8]) -> Bool {
+        environmentValue(name, in: bytes).map { !$0.isEmpty } ?? false
+    }
+
+    /// The value of `name` in the start-up environment. Only the one variable is looked at: the
+    /// environment may hold other people's tokens.
+    static func environmentValue(_ name: String, in bytes: [UInt8]) -> String? {
+        guard bytes.count > MemoryLayout<Int32>.size else { return nil }
+        let argc = Int(bytes.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
+        var index = 4
+        while index < bytes.count, bytes[index] != 0 { index += 1 }
+        while index < bytes.count, bytes[index] == 0 { index += 1 }
+        // Past the arguments.
+        var skipped = 0
+        while skipped < argc, index < bytes.count {
+            while index < bytes.count, bytes[index] != 0 { index += 1 }
+            index += 1
+            skipped += 1
+        }
+        let prefix = Array((name + "=").utf8)
+        // The environment ends at the first empty string.
+        while index < bytes.count, bytes[index] != 0 {
+            let start = index
+            while index < bytes.count, bytes[index] != 0 { index += 1 }
+            let entry = bytes[start..<index]
+            if entry.starts(with: prefix) {
+                return String(decoding: entry.dropFirst(prefix.count), as: UTF8.self)
+            }
+            index += 1
+        }
+        return nil
+    }
+
+    /// Node switches that load code from elsewhere before the script runs.
+    private static let preloadSwitches = ["-r", "--require", "--import", "--loader", "--experimental-loader"]
+    /// Switches that open a debugger anyone on the machine can attach to and run code through.
+    private static let debugSwitches = ["--inspect", "--remote-debugging-port", "--remote-debugging-pipe"]
+
+    private static func switchName(_ token: String, in switches: [String], allowingSuffix: Bool) -> String? {
+        switches.first { token == $0 || token.hasPrefix($0 + "=") || (allowingSuffix && token.hasPrefix($0 + "-")) }
+    }
+
+    /// How an Electron process was told to run code that is not its app's own, if it was: a
+    /// preload in `NODE_OPTIONS` or on the command line, or a debugger port. A `NODE_OPTIONS` that
+    /// only tunes Node (`--max-old-space-size`, from a shell profile VS Code passes on) is not
+    /// one. Electron's fuses may switch these off in a given app; treating them as foreign either
+    /// way costs a question at worst.
+    static func codeInjection(arguments: [String], procArgs: [UInt8], runsAsNode: Bool) -> String? {
+        if let options = environmentValue("NODE_OPTIONS", in: procArgs),
+           options.split(whereSeparator: \.isWhitespace).contains(where: { token in
+               let token = String(token)
+               return switchName(token, in: preloadSwitches, allowingSuffix: false) != nil
+                   || switchName(token, in: ["--inspect"], allowingSuffix: true) != nil
+           }) {
+            return "NODE_OPTIONS"
+        }
+        for argument in arguments.dropFirst() {
+            // In Node mode everything after the script is the script's own arguments.
+            if runsAsNode, !argument.hasPrefix("-") { break }
+            if let flag = switchName(argument, in: debugSwitches, allowingSuffix: true) { return flag }
+            if runsAsNode, let flag = switchName(argument, in: preloadSwitches, allowingSuffix: false) { return flag }
+        }
+        return nil
+    }
+
+    /// The binary belongs to an Electron app: its outermost bundle ships Electron's framework, or
+    /// it is the unpackaged `Electron.app` itself. Only these honour `ELECTRON_RUN_AS_NODE`; any
+    /// other process merely inherits the variable from an Electron parent, and must keep its key.
+    static func isElectron(_ path: String) -> Bool {
+        if path.contains("/Electron.app/") { return true }
+        guard let app = outermostApp(path) else { return false }
+        let framework = app.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
+        return FileManager.default.fileExists(atPath: framework.path)
+    }
+
+    /// `argv` from KERN_PROCARGS2, including `argv[0]`.
     static func parseProcArgs(_ bytes: [UInt8]) -> [String] {
         guard bytes.count > MemoryLayout<Int32>.size else { return [] }
         let argc = bytes.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }

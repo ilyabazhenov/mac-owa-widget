@@ -82,7 +82,8 @@ final class CalendarServiceEventKitAccountTests: XCTestCase {
             customMeetingReminders: SilentMeetingReminderController(),
             eventKitStore: UnusedEventKitStore(),
             loadPersistedAccounts: true,
-            startBackgroundTasks: false
+            startBackgroundTasks: false,
+            passwordFor: { _ in nil }
         )
     }
 
@@ -121,5 +122,16 @@ final class CalendarServiceEventKitAccountTests: XCTestCase {
 
         XCTAssertFalse(service.supportsMeetingCreation)
         XCTAssertNil(service.meetingCreationAccount)
+    }
+
+    /// An Exchange account without a usable password used to drop out of sync with nothing on
+    /// screen. It is now listed for the popover; a calendar that needs no password is not.
+    func testExchangeAccountWithoutAPasswordIsListedAsNeedingOne() async {
+        let exchange = owaAccount()
+        let service = makeService(seeded: [eventKitAccount(), exchange])
+
+        await service.rebuildProviders()
+
+        XCTAssertEqual(service.accountsNeedingPassword.map(\.id), [exchange.id])
     }
 }

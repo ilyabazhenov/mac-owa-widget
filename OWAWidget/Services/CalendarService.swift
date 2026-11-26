@@ -49,6 +49,9 @@ final class CalendarService: ObservableObject {
     /// tells the user to add an account, and doing that writes a fresh list over the container
     /// that is still on disk. See ``SecureCodableStore/LoadOutcome``.
     @Published private(set) var accountStoreUnreadable = false
+    /// Exchange accounts left out of sync for want of a usable password: none saved, or one saved
+    /// for another server or login (see ``storedPassword(for:)``). The popover asks for it.
+    @Published private(set) var accountsNeedingPassword: [CalendarAccount] = []
 
     /// A meeting the popover should show as soon as it is on screen — set by "Open" on the
     /// invitation panel, consumed (and cleared) by `PopoverView`.
@@ -147,6 +150,22 @@ final class CalendarService: ObservableObject {
     /// stays there — moving it here would have made it unrecoverable if either the container or
     /// the master key were lost, and it would not survive Migration Assistant.
     private let accountStore: SecureCodableStore<[CalendarAccount]>
+    /// Removes an account's saved password. Injectable: tests must not touch the real Keychain.
+    private let forgetPassword: @Sendable (UUID) -> Void
+    private var legacyPasswordsForgotten = false
+    /// The password a provider is built with, nil when none usable is saved. Injectable for the
+    /// same reason as ``forgetPassword``.
+    private let passwordFor: @MainActor (CalendarAccount) -> String?
+
+    static let keychainPassword: @MainActor (CalendarAccount) -> String? = { account in
+        guard !SecureStore.isRunningTests else { return nil }
+        return CalendarService.storedPassword(for: account)
+    }
+
+    static let forgetKeychainPassword: @Sendable (UUID) -> Void = { id in
+        guard !SecureStore.isRunningTests else { return }
+        try? KeychainService.delete(accountID: id)
+    }
 
     static func makeAccountStore(
         secureStore: SecureStore = .shared,
@@ -405,8 +424,12 @@ final class CalendarService: ObservableObject {
         initialNotificationLocalization: NotificationLocalization = .english,
         loadPersistedAccounts: Bool = true,
         startBackgroundTasks: Bool = true,
+        forgetPassword: @escaping @Sendable (UUID) -> Void = CalendarService.forgetKeychainPassword,
+        passwordFor: @escaping @MainActor (CalendarAccount) -> String? = CalendarService.keychainPassword,
         clock: @escaping () -> Date = { Date() }
     ) {
+        self.forgetPassword = forgetPassword
+        self.passwordFor = passwordFor
         self.providers = providers
         self.eventCacheStore = eventCacheStore
         self.accountStore = accountStore
@@ -491,7 +514,7 @@ final class CalendarService: ObservableObject {
     /// account is authorised once by the system calendar prompt, not by a credential we store.
     func addAccount(_ account: CalendarAccount, password: String?) throws {
         if let password, account.accountType.requiresPassword {
-            try KeychainService.save(password: password, accountID: account.id)
+            try KeychainService.save(password: password, binding: Self.credentialBinding(of: account), accountID: account.id)
         }
         accounts.append(account)
 
@@ -525,7 +548,7 @@ final class CalendarService: ObservableObject {
             throw CalendarServiceError.passwordRequiredForNewServer
         }
         if let pwd = newPassword {
-            try KeychainService.save(password: pwd, accountID: account.id)
+            try KeychainService.save(password: pwd, binding: Self.credentialBinding(of: account), accountID: account.id)
         }
         accounts[idx] = account
 
@@ -540,6 +563,61 @@ final class CalendarService: ObservableObject {
             revokeServerTrust(for: previous)
         }
         Task { await rebuildProviders() }
+    }
+
+    /// The server and login a password is saved for, kept inside the Keychain secret with it
+    /// (``KeychainPasswordFormat``): the same three things ``storedPasswordStillApplies(from:to:)``
+    /// compares. `nil` for an account type with no server of its own.
+    static func credentialBinding(of account: CalendarAccount) -> String? {
+        guard let host = serverHost(of: account), let port = serverPort(of: account) else { return nil }
+        return "\(host):\(port)|\(normalizedLogin(account.email))"
+    }
+
+    /// What to do with a password read from the Keychain for `account`.
+    enum StoredPasswordUse: Equatable {
+        case use(String)
+        /// Written before bindings existed: use it, and bind it to this account now.
+        case useAndBind(String, binding: String)
+        /// Typed for another server or login. The account's settings were changed behind the
+        /// app's back (the account store and the old `UserDefaults` key are both writable by any
+        /// process of the user), so the password must not go to the server they now name.
+        case refuse
+    }
+
+    static func use(of stored: StoredPassword, for account: CalendarAccount) -> StoredPasswordUse {
+        guard let expected = credentialBinding(of: account) else { return .use(stored.password) }
+        guard let binding = stored.binding else { return .useAndBind(stored.password, binding: expected) }
+        return binding == expected ? .use(stored.password) : .refuse
+    }
+
+    /// The saved password, only if it was saved for the server and login `account` names now.
+    ///
+    /// An item from before bindings is bound on first read, to the account as it stands: trust on
+    /// first use. Whoever could forge the account before this build could take the password then
+    /// as well, and from now on the forgery stops working.
+    private static let passwordLog = Logger(subsystem: "com.owawidget", category: "CalendarService")
+
+    static func storedPassword(for account: CalendarAccount) -> String? {
+        guard let stored = try? KeychainService.load(accountID: account.id) else { return nil }
+        switch use(of: stored, for: account) {
+        case .use(let password):
+            return password
+        case .useAndBind(let password, let binding):
+            var bound = stored
+            bound.binding = binding
+            do {
+                try KeychainService.bind(bound, accountID: account.id)
+            } catch {
+                // Still used this time. If the rewrite lost the item, the next launch lists the
+                // account as needing a password; otherwise the next read tries again.
+                passwordLog.warning("Could not bind the saved password to its server: \(error.localizedDescription, privacy: .private)")
+            }
+            return password
+        case .refuse:
+            passwordLog.error("Saved password belongs to another server or login; not used for \(account.displayName, privacy: .private)")
+            DiagnosticLog.event("Keychain password binding mismatch id=\(account.id.uuidString.prefix(8))")
+            return nil
+        }
     }
 
     /// Whether the password stored for `previous` may stay in place after the edit to `updated`:
@@ -1381,13 +1459,15 @@ final class CalendarService: ObservableObject {
 
     func rebuildProviders() async {
         var built: [any CalendarProvider] = []
+        var needingPassword: [CalendarAccount] = []
         for account in accounts {
             switch account.accountType {
             case .owa:
                 // Only credential-backed accounts need a Keychain entry, and a missing one is a
                 // real failure for them: the provider cannot authenticate without it.
-                guard let password = try? KeychainService.load(accountID: account.id) else {
-                    log.warning("No password in Keychain for account \(account.displayName) — skipping")
+                guard let password = passwordFor(account) else {
+                    log.warning("No usable password in Keychain for account \(account.displayName) — skipping")
+                    needingPassword.append(account)
                     continue
                 }
                 if let provider = try? OWACalendarProvider(account: account, password: password) {
@@ -1402,6 +1482,7 @@ final class CalendarService: ObservableObject {
             }
         }
         providers = built
+        accountsNeedingPassword = needingPassword
         providerGeneration += 1
         updateEventStoreObservation()
         DiagnosticLog.event(
@@ -1791,6 +1872,11 @@ final class CalendarService: ObservableObject {
             return
         }
         accountStoreUnreadable = false
+        // Once per process: a password the user types after this must survive a later reload.
+        if accountStore.servedLegacyValue, !legacyPasswordsForgotten {
+            legacyPasswordsForgotten = true
+            forgetPasswords(ofLegacyAccounts: decoded)
+        }
 
         // Migrate legacy cleartext http:// server URLs to https://. Before HTTPS was
         // enforced these could be persisted; without migration they'd now fail to build a
@@ -1813,6 +1899,21 @@ final class CalendarService: ObservableObject {
         guard let snapshot = eventCacheStore.load() else { return }
         events = snapshot.events.sorted { $0.startDate < $1.startDate }
         eventCoverage = EventCoverage(snapshot: snapshot)
+    }
+
+    /// Accounts read from the old cleartext `UserDefaults` key do not get the saved password.
+    ///
+    /// The password is looked up by account id alone, and the id can be read from the Keychain
+    /// item's attributes without a prompt. So any process of the user could delete
+    /// `accounts.enc`, write the old key with that id and its own server, and wait for a restart:
+    /// the first sync would hand the domain password to that server. The move to the encrypted
+    /// store shipped in v1.0.49; whoever comes from an older build types the password once more.
+    private func forgetPasswords(ofLegacyAccounts legacy: [CalendarAccount]) {
+        let ids = legacy.filter { $0.accountType.requiresPassword }.map(\.id)
+        guard !ids.isEmpty else { return }
+        for id in ids { forgetPassword(id) }
+        log.warning("Accounts came from the legacy cleartext key; saved passwords removed")
+        DiagnosticLog.event("Legacy accounts loaded, passwords removed count=\(ids.count)")
     }
 
     @discardableResult

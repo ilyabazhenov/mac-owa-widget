@@ -152,6 +152,9 @@
 "popover.quit" = "Выйти";
 "popover.accounts.unreadable.title" = "Не удалось прочитать аккаунты";
 "popover.accounts.unreadable.subtitle" = "Данные на месте, но приложение не получило доступ к связке ключей. Разрешите доступ и нажмите «Повторить». Не добавляйте аккаунт заново — это перезапишет сохранённые.";
+"popover.password.needed.one" = "Введите пароль для «%@» в настройках";
+"popover.password.needed.many" = "Введите пароли для аккаунтов (%d) в настройках";
+"popover.password.needed.action" = "Настройки";
 "popover.open.settings" = "Открыть настройки";
 "popover.retry" = "Повторить";
 "popover.retry.help" = "Повторить синхронизацию без повторного ввода пароля";

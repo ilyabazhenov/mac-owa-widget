@@ -104,7 +104,9 @@ struct MCPMeetingRemovalConfirmationView: View {
         case .cancelForAttendees:
             VStack(alignment: .leading, spacing: 4) {
                 note(localization.tr("mcp.remove.cancelNotice", proposal.attendees.count + proposal.unaddressedAttendees.count), icon: "envelope.badge", color: .orange)
-                let visible = MCPMeetingConfirmationView.visibleAttendees(proposal.attendees)
+                // Short list even without the external check: a cancellation goes only to people
+                // already invited, so nobody new can be slipped in past the limit.
+                let visible = MCPMeetingConfirmationView.visibleAttendees(proposal.attendees, externalCheckAvailable: true)
                 ForEach(visible, id: \.email) { person in
                     HStack(spacing: 6) {
                         if let name = person.name, !name.isEmpty {

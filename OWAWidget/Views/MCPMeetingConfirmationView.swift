@@ -6,7 +6,8 @@ import SwiftUI
 /// nothing is sent to Exchange before that button. Edit hands the meeting to the New Meeting
 /// window instead, where the user changes it and sends it themselves.
 struct MCPMeetingConfirmationView: View {
-    /// Internal attendees shown per section; external ones are always all shown.
+    /// Internal attendees shown per section; external ones are always all shown, and without the
+    /// external check every attendee is.
     static let visibleAttendeeLimit = 8
     /// Longer agendas scroll instead of being cut: whatever the attendees get, the user must be
     /// able to read before confirming.
@@ -123,8 +124,17 @@ struct MCPMeetingConfirmationView: View {
             note(localization.tr("mcp.confirm.noAttendees"), icon: "person.crop.circle.badge.xmark")
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                attendeeSection(localization.tr("mcp.confirm.required"), proposal.required)
-                attendeeSection(localization.tr("mcp.confirm.optional"), proposal.optional)
+                if Self.attendeesScroll(proposal) {
+                    // Every attendee is listed without the external check (up to 100): scroll
+                    // rather than grow the panel past the screen.
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) { attendeeSections }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: Self.attendeeScrollHeight)
+                } else {
+                    attendeeSections
+                }
                 if !proposal.externalCheckAvailable {
                     note(localization.tr("mcp.confirm.externalUnknown"), icon: "questionmark.diamond.fill", color: .orange)
                         .padding(.top, 2)
@@ -137,12 +147,24 @@ struct MCPMeetingConfirmationView: View {
     }
 
     @ViewBuilder
+    private var attendeeSections: some View {
+        attendeeSection(localization.tr("mcp.confirm.required"), proposal.required)
+        attendeeSection(localization.tr("mcp.confirm.optional"), proposal.optional)
+    }
+
+    static let attendeeScrollHeight: CGFloat = 220
+
+    static func attendeesScroll(_ proposal: MCPMeetingProposal) -> Bool {
+        !proposal.externalCheckAvailable && proposal.required.count + proposal.optional.count > visibleAttendeeLimit
+    }
+
+    @ViewBuilder
     private func attendeeSection(_ title: String, _ people: [MCPMeetingProposal.Attendee]) -> some View {
         if !people.isEmpty {
             Text(title)
                 .font(.app(.footnote, weight: .medium))
                 .foregroundStyle(.secondary)
-            let visible = Self.visibleAttendees(people)
+            let visible = Self.visibleAttendees(people, externalCheckAvailable: proposal.externalCheckAvailable)
             ForEach(visible, id: \.email) { person in
                 HStack(spacing: 6) {
                     if let name = person.name, !name.isEmpty {
@@ -344,8 +366,14 @@ struct MCPMeetingConfirmationView: View {
     }
 
     /// External addresses always, then internal ones up to the limit: the address the user most
-    /// needs to see must never hide behind "and N more".
-    static func visibleAttendees(_ people: [MCPMeetingProposal.Attendee]) -> [MCPMeetingProposal.Attendee] {
+    /// needs to see must never hide behind "and N more". Without the external check every
+    /// attendee reads as internal, so an outsider could sit past the limit unseen: then all are
+    /// listed, as the mail panel does.
+    static func visibleAttendees(
+        _ people: [MCPMeetingProposal.Attendee],
+        externalCheckAvailable: Bool
+    ) -> [MCPMeetingProposal.Attendee] {
+        guard externalCheckAvailable else { return people }
         let external = people.filter(\.isExternal)
         let internalPeople = people.filter { !$0.isExternal }
         return external + internalPeople.prefix(max(0, visibleAttendeeLimit - external.count))

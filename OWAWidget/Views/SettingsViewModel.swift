@@ -150,7 +150,7 @@ final class SettingsViewModel: ObservableObject {
         // stored for; `canReuseStoredPassword` is false once either is edited.
         var pwd = editingPassword
         if pwd.isEmpty, canReuseStoredPassword {
-            pwd = (try? KeychainService.load(accountID: account.id)) ?? ""
+            pwd = CalendarService.storedPassword(for: account) ?? ""
             // The keychain dialog leaves focus with SecurityAgent; bring the settings window back.
             NSApp.activate(ignoringOtherApps: true)
         }

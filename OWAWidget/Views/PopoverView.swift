@@ -356,7 +356,14 @@ struct PopoverView: View {
                 syncStatus: service.syncStatus,
                 eventsCount: service.events.count
             ) {
-                errorState
+                VStack(spacing: 0) {
+                    // An account short of its password may be why nothing loads: say so here too.
+                    if !service.accountsNeedingPassword.isEmpty {
+                        passwordNeededBanner
+                        Divider()
+                    }
+                    errorState
+                }
             } else {
                 dayTimelineContent
             }
@@ -412,6 +419,35 @@ struct PopoverView: View {
         )
     }
 
+    /// An Exchange account that is not syncing because its saved password is missing or was saved
+    /// for another server. Without this the account just went quiet.
+    private var passwordNeededBanner: some View {
+        let accounts = service.accountsNeedingPassword
+        let text = accounts.count == 1
+            ? localization.tr("popover.password.needed.one", accounts[0].displayName)
+            : localization.tr("popover.password.needed.many", accounts.count)
+        return HStack(spacing: 8) {
+            Image(systemName: "key.fill")
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.orange)
+                .imageScale(.medium)
+            Text(text)
+                .font(.app(.body, weight: .medium))
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Button { openSettings(.accounts) } label: {
+                Text(localization.tr("popover.password.needed.action"))
+                    .font(.app(.footnote, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, contentHorizontalPadding)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.08))
+        .accessibilityElement(children: .combine)
+    }
+
     /// The date bar and the day; in the single-column layout also the mail and invitation strips.
     private func calendarColumn(showsInboxStrips: Bool) -> some View {
         VStack(spacing: 0) {
@@ -422,6 +458,10 @@ struct PopoverView: View {
                 horizontalPadding: contentHorizontalPadding
             )
             if updateCheck.availableUpdate != nil {
+                Divider()
+            }
+            if !service.accountsNeedingPassword.isEmpty {
+                passwordNeededBanner
                 Divider()
             }
             if showsInboxStrips, mail.showsPopoverSection {

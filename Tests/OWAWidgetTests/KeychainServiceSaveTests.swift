@@ -16,7 +16,7 @@ final class KeychainServiceSaveTests: XCTestCase {
     func testExistingItemIsDeletedThenAddedFresh() throws {
         let recorder = CallRecorder(deleteStatus: errSecSuccess, addStatus: errSecSuccess)
 
-        try KeychainService.save(password: "secret", accountID: accountID, calls: recorder.calls)
+        try KeychainService.save(password: "secret", binding: nil, accountID: accountID, calls: recorder.calls)
 
         XCTAssertEqual(recorder.log, ["delete", "add"])
         let query = try XCTUnwrap(recorder.deleteQuery)
@@ -37,7 +37,7 @@ final class KeychainServiceSaveTests: XCTestCase {
     func testMissingItemIsAdded() throws {
         let recorder = CallRecorder(deleteStatus: errSecItemNotFound, addStatus: errSecSuccess)
 
-        try KeychainService.save(password: "secret", accountID: accountID, calls: recorder.calls)
+        try KeychainService.save(password: "secret", binding: nil, accountID: accountID, calls: recorder.calls)
 
         XCTAssertEqual(recorder.log, ["delete", "add"])
     }
@@ -48,7 +48,7 @@ final class KeychainServiceSaveTests: XCTestCase {
         let recorder = CallRecorder(deleteStatus: errSecAuthFailed)
 
         XCTAssertThrowsError(
-            try KeychainService.save(password: "secret", accountID: accountID, calls: recorder.calls)
+            try KeychainService.save(password: "secret", binding: nil, accountID: accountID, calls: recorder.calls)
         ) { error in
             XCTAssertEqual(error as? KeychainError, .saveFailed(errSecAuthFailed))
         }
@@ -61,7 +61,7 @@ final class KeychainServiceSaveTests: XCTestCase {
         let recorder = CallRecorder(deleteStatus: errSecSuccess, addStatus: errSecDuplicateItem)
 
         XCTAssertThrowsError(
-            try KeychainService.save(password: "secret", accountID: accountID, calls: recorder.calls)
+            try KeychainService.save(password: "secret", binding: nil, accountID: accountID, calls: recorder.calls)
         ) { error in
             XCTAssertEqual(error as? KeychainError, .saveFailed(errSecDuplicateItem))
         }
@@ -72,11 +72,65 @@ final class KeychainServiceSaveTests: XCTestCase {
         let recorder = CallRecorder(deleteStatus: errSecSuccess, addStatus: errSecAuthFailed)
 
         XCTAssertThrowsError(
-            try KeychainService.save(password: "secret", accountID: accountID, calls: recorder.calls)
+            try KeychainService.save(password: "secret", binding: nil, accountID: accountID, calls: recorder.calls)
         ) { error in
             XCTAssertEqual(error as? KeychainError, .saveFailed(errSecAuthFailed))
         }
         XCTAssertEqual(recorder.log, ["delete", "add"])
+    }
+
+    // MARK: - The password carries the server it was typed for
+
+    func testBoundPasswordIsSavedWithItsBinding() throws {
+        let recorder = CallRecorder(deleteStatus: errSecSuccess)
+
+        try KeychainService.save(password: "secret", binding: "mail.corp.ru:443|user", accountID: accountID, calls: recorder.calls)
+
+        let data = try XCTUnwrap(recorder.addAttributes?[kSecValueData] as? Data)
+        XCTAssertEqual(KeychainPasswordFormat.decode(data), StoredPassword(password: "secret", binding: "mail.corp.ru:443|user"))
+        XCTAssertNil(String(data: data, encoding: .utf8).flatMap { $0.hasPrefix("secret") ? $0 : nil })
+    }
+
+    /// Binding an old item goes through the same delete-then-add as a save. An update in place
+    /// would write the real password into an item planted after the read: in the file-based
+    /// keychain even a persistent reference matches the planted item.
+    func testBindingRewritesTheItemFreshNeverUpdates() throws {
+        let recorder = CallRecorder(deleteStatus: errSecSuccess)
+        let stored = StoredPassword(password: "secret", binding: "mail.corp.ru:443|user")
+
+        try KeychainService.bind(stored, accountID: accountID, calls: recorder.calls)
+
+        XCTAssertEqual(recorder.log, ["delete", "add"])
+        let data = try XCTUnwrap(recorder.addAttributes?[kSecValueData] as? Data)
+        XCTAssertEqual(KeychainPasswordFormat.decode(data), stored)
+    }
+
+    /// Someone planted an item between our delete and add: the add sees a duplicate and the
+    /// password goes nowhere.
+    func testBindingIntoAPlantedItemFailsInsteadOfWriting() {
+        let recorder = CallRecorder(deleteStatus: errSecSuccess, addStatus: errSecDuplicateItem)
+        XCTAssertThrowsError(
+            try KeychainService.bind(StoredPassword(password: "s", binding: "h:443|u"), accountID: accountID, calls: recorder.calls)
+        ) { error in
+            XCTAssertEqual(error as? KeychainError, .saveFailed(errSecDuplicateItem))
+        }
+        XCTAssertEqual(recorder.log, ["delete", "add", "lookup"])
+    }
+
+    func testBindingWithoutBindingIsRefused() {
+        let recorder = CallRecorder(deleteStatus: errSecSuccess)
+        XCTAssertThrowsError(try KeychainService.bind(StoredPassword(password: "s", binding: nil), accountID: accountID, calls: recorder.calls))
+        XCTAssertTrue(recorder.log.isEmpty)
+    }
+
+    func testFormatRoundTripsAndReadsOldItems() {
+        let bound = StoredPassword(password: "pa\u{0}ss wörd|:", binding: "mail.corp.ru:443|user@corp.ru")
+        XCTAssertEqual(KeychainPasswordFormat.encode(bound).flatMap(KeychainPasswordFormat.decode), bound)
+
+        XCTAssertEqual(KeychainPasswordFormat.decode(Data("old secret".utf8)), StoredPassword(password: "old secret", binding: nil))
+        XCTAssertEqual(KeychainPasswordFormat.encode(StoredPassword(password: "x", binding: nil)), Data("x".utf8))
+        XCTAssertNil(KeychainPasswordFormat.encode(StoredPassword(password: "x", binding: "a\u{0}b")))
+        XCTAssertEqual(KeychainPasswordFormat.decode(Data()), StoredPassword(password: "", binding: nil))
     }
 
     func testSaveFailureMessagesKeepTheStatus() throws {
