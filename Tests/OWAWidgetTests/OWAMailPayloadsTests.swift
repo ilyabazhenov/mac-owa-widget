@@ -148,11 +148,11 @@ final class OWAMailPayloadsTests: XCTestCase {
         let october = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 1, hour: 15)))
 
         var sender = MailSearchQuery(text: "  ")
-        sender.from = ["AlfaNotes@example.com"]
+        sender.from = ["Digest@example.com"]
         sender.receivedFrom = october
-        XCTAssertEqual(OWAMailPayloads.queryText(for: sender, calendar: calendar), "from:\"AlfaNotes@example.com\"")
+        XCTAssertEqual(OWAMailPayloads.queryText(for: sender, calendar: calendar), "from:\"Digest@example.com\"")
         let request = try body(OWAMailPayloads.executeSearch(sessionID: "S", query: sender, offset: 0, count: 25, calendar: calendar, timeZoneID: zone))
-        XCTAssertEqual(request["Query"] as? String, "from:\"AlfaNotes@example.com\"")
+        XCTAssertEqual(request["Query"] as? String, "from:\"Digest@example.com\"")
         XCTAssertEqual((request["SearchRefiners"] as? [[String: Any]])?.count, 1, "the refiner still narrows")
         XCTAssertFalse(request["SearchRestrictions"] is NSNull, "the date restriction stays")
 

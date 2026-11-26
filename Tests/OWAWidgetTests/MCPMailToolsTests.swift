@@ -395,7 +395,7 @@ final class MCPMailToolsTests: XCTestCase {
     /// answer must not say "more" when there is no cursor to go on from.
     func testEmptySearchPageSaysNoMore() async throws {
         await provider.set(conversations: [], threads: [])
-        let found = try object(await makeTools().call(name: "search_mail", arguments: ["from": ["alfanotes@example.com"], "since": "2026-10-01"], client: nil))
+        let found = try object(await makeTools().call(name: "search_mail", arguments: ["from": ["digest@example.com"], "since": "2026-10-01"], client: nil))
         XCTAssertEqual(found["threads"]?.arrayValue?.count, 0)
         XCTAssertEqual(found["more_available"], false)
         XCTAssertNil(found["next_cursor"])
@@ -791,7 +791,7 @@ final class MCPMailToolsTests: XCTestCase {
     // MARK: - Compact list rows
 
     /// 25 search results as Exchange gives them: recipients as one "A; B; C" string, as many as
-    /// a live search for "Alfa Notes" showed (1, 5, 1, 11, 4, 36, 7, 36…: invitations to big
+    /// a live search for a company newsletter showed (1, 5, 1, 11, 4, 36, 7, 36…: invitations to big
     /// meetings and mailing lists), most in the inbox, every fifth in another folder.
     private func searchResults() -> [MailConversationSummary] {
         let surnames = ["Петров", "Сидорова", "Кузнецов", "Морозова", "Волков", "Лебедева", "Новиков", "Соколова", "Козлов", "Павлова", "Фёдоров", "Орлова"]
