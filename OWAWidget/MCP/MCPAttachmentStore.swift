@@ -19,8 +19,9 @@ final class MCPAttachmentStore {
         let isItemAttachment: Bool
     }
 
-    /// Bytes kept at most: two of the largest files (`OWAClient.mailAttachmentLimit`).
-    nonisolated static let byteLimit = 2 * OWAClient.mailAttachmentLimit
+    /// Bytes kept at most: one of the largest files (`OWAClient.mailAttachmentLimit`). A menu bar
+    /// app should not sit on hundreds of megabytes; a second big file pushes the first one out.
+    nonisolated static let byteLimit = OWAClient.mailAttachmentLimit
     /// How long a file stays after it was last read.
     nonisolated static let lifetime: TimeInterval = 5 * 60
     /// Attachments remembered, as many as the short ids (`MCPMailTools.handleLimit`).

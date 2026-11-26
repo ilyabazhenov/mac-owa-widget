@@ -38,7 +38,7 @@ struct OWAMailSearchSession: Sendable {
 extension OWAClient {
     /// Largest attachment fetched into memory (for MCP clients). The mail window downloads
     /// files to disk instead (`mailAttachmentFile`), with no limit of its own.
-    static let mailAttachmentLimit = 25 * 1024 * 1024
+    static let mailAttachmentLimit = 150 * 1024 * 1024
 
     #if DEBUG
     private nonisolated static let mailTraceName = "mail.log"

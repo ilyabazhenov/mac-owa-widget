@@ -1955,7 +1955,7 @@ final class MCPMailToolsTests: XCTestCase {
     private static let logo = MailAttachmentInfo(id: "ATT-LOGO-FULL-ID-00000000000", name: "logo.svg", contentType: "image/svg+xml", size: 900, isInline: true, contentID: "logo@01DA", isItemAttachment: false)
     private static let unused = MailAttachmentInfo(id: "ATT-UNUSED-FULL-ID-000000000", name: "image009.png", contentType: "image/png", size: 500, isInline: true, contentID: "image009.png@01DA", isItemAttachment: false)
     private static let forwarded = MailAttachmentInfo(id: "ATT-ITEM-FULL-ID-00000000000", name: "FW: Contract", contentType: "message/rfc822", size: 40_000, isInline: false, contentID: nil, isItemAttachment: true)
-    private static let huge = MailAttachmentInfo(id: "ATT-HUGE-FULL-ID-00000000000", name: "dump.zip", contentType: "application/zip", size: 30 * 1024 * 1024, isInline: false, contentID: nil, isItemAttachment: false)
+    private static let huge = MailAttachmentInfo(id: "ATT-HUGE-FULL-ID-00000000000", name: "dump.zip", contentType: "application/zip", size: OWAClient.mailAttachmentLimit + 1, isInline: false, contentID: nil, isItemAttachment: false)
 
     private static let shotBody = """
     <p>See the screenshot:</p><img originalsrc="cid:Image001.png@01DA" src="https://mail.example.com/owa/service.svc/s/GetFileAttachment?id=X" width="800" height="600">
