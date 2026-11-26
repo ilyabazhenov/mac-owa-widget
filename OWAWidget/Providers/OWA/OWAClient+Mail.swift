@@ -280,9 +280,7 @@ extension OWAClient {
             return try await mailAttachmentFile(id: id, to: destination, attempt: attempt + 1)
         }
         guard (200..<300).contains(http.statusCode) else { throw OWAError.httpError(http.statusCode, "GetFileAttachment") }
-        let files = FileManager.default
-        if files.fileExists(atPath: destination.path) { try files.removeItem(at: destination) }
-        try files.moveItem(at: file, to: destination)
+        try MailAttachmentPlacement.place(file, at: destination)
     }
 
     private func attachmentRequest(id: String) async throws -> URLRequest {
@@ -526,5 +524,25 @@ extension OWAClient {
         default:
             return true
         }
+    }
+}
+
+/// Puts a downloaded attachment where the user asked for it.
+enum MailAttachmentPlacement {
+    /// Moves `file` to `destination` with ordinary permissions (a download's temporary file is
+    /// owner-only). A file already there stays until the new one is in place: the download is
+    /// first moved to the destination's volume, then swapped in.
+    static func place(_ file: URL, at destination: URL) throws {
+        let files = FileManager.default
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        guard files.fileExists(atPath: destination.path) else {
+            try files.moveItem(at: file, to: destination)
+            return
+        }
+        let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
+        defer { try? files.removeItem(at: staging) }
+        let staged = staging.appendingPathComponent(destination.lastPathComponent)
+        try files.moveItem(at: file, to: staged)
+        _ = try files.replaceItemAt(destination, withItemAt: staged, options: .usingNewMetadataOnly)
     }
 }
