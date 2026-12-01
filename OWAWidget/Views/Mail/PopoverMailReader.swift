@@ -235,13 +235,12 @@ struct PopoverMailReaderView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(localization.tr("mail.link.title"))
                 .font(.app(.body, weight: .semibold))
-            Text(link.explanation(localization))
-                .foregroundStyle(link.mismatchedHost == nil ? Color.secondary : Color.orange)
-                .font(.app(.footnote))
-                .lineLimit(4)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            ClampedSelectableText(
+                paragraphs: [link.explanation(localization)], lineLimit: 4, truncationMode: .middle, localization: localization
+            )
+            .foregroundStyle(link.mismatchedHost == nil ? Color.secondary : Color.orange)
+            .font(.app(.footnote))
+            .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 Button(localization.tr("mail.link.open")) {
                     model.pendingLink = nil

@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+/// A day section of the conversation list: "Today", "Yesterday", a weekday, "Earlier".
+struct MailListSection<Row>: Identifiable {
+    let ordinal: Int
+    let bucket: Int
+    /// A date from the section, for the weekday title.
+    let sample: Date?
+    var rows: [Row]
+
+    var id: String { "\(ordinal)-\(bucket)" }
+}
+
 /// Small presentation helpers shared by the mail views.
 @MainActor
 enum MailPresentation {
@@ -120,8 +131,34 @@ enum MailPresentation {
         }
     }
 
+    /// The section of conversations pinned in OWA, above the day sections.
+    static let pinnedBucket = -1
+
+    /// The rows cut into sections, each under its own pinned header: the rows pinned in OWA
+    /// first, then the rest by day.
+    static func sections<Row>(
+        _ rows: [Row], date: (Row) -> Date?, isPinned: (Row) -> Bool = { _ in false }, now: Date = Date()
+    ) -> [MailListSection<Row>] {
+        let pinned = rows.filter(isPinned)
+        let rest = rows.filter { !isPinned($0) }
+        var sections: [MailListSection<Row>] = []
+        if !pinned.isEmpty {
+            sections.append(MailListSection(ordinal: 0, bucket: pinnedBucket, sample: nil, rows: pinned))
+        }
+        let starts = sectionStarts(rest.map(date), now: now)
+        for (index, row) in rest.enumerated() {
+            if let bucket = starts[index] {
+                sections.append(MailListSection(ordinal: sections.count, bucket: bucket, sample: date(row), rows: [row]))
+            } else {
+                sections[sections.count - 1].rows.append(row)
+            }
+        }
+        return sections
+    }
+
     static func sectionTitle(_ bucket: Int, sample: Date?, localization: LocalizationService) -> String {
         switch bucket {
+        case pinnedBucket: return localization.tr("mail.section.pinned")
         case 0: return localization.tr("mail.section.today")
         case 1: return localization.tr("mail.section.yesterday")
         case 7: return localization.tr("mail.section.earlier")
@@ -732,20 +769,24 @@ struct MailConversationListView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 0) {
-                        let starts = MailPresentation.sectionStarts(rows.map(\.date))
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if let bucket = starts[index] {
-                                sectionHeader(MailPresentation.sectionTitle(bucket, sample: row.date, localization: localization))
-                            }
-                            switch row {
-                            case .conversation(let conversation):
-                                conversationRow(conversation, indented: false)
-                            case .bundle(let sender, let list):
-                                bundleRow(sender: sender, conversations: list)
-                                if model.expandedBundles.contains(sender) {
-                                    ForEach(list) { conversationRow($0, indented: true) }
+                    // Pinned headers keep the day in view and, as the topmost one is as tall as the
+                    // reader's and the agenda's top rows, keep the three dividers in one line.
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(MailPresentation.sections(rows, date: \.date, isPinned: \.isPinned)) { section in
+                            Section {
+                                ForEach(section.rows) { row in
+                                    switch row {
+                                    case .conversation(let conversation):
+                                        conversationRow(conversation, indented: false)
+                                    case .bundle(let sender, let list):
+                                        bundleRow(sender: sender, conversations: list)
+                                        if model.expandedBundles.contains(sender) {
+                                            ForEach(list) { conversationRow($0, indented: true) }
+                                        }
+                                    }
                                 }
+                            } header: {
+                                sectionHeader(MailPresentation.sectionTitle(section.bucket, sample: section.sample, localization: localization))
                             }
                         }
                         footer
@@ -775,7 +816,8 @@ struct MailConversationListView: View {
                     interval: conversation.isMeetingRequest ? service.meetingInterval(forTopic: conversation.topic) : nil,
                     localization: localization
                 ),
-                underDaySection: true
+                // Pinned rows are not under a day, so their time says the day.
+                underDaySection: !conversation.isPinned
             )
             .padding(.leading, indented ? 16 : 0)
             .mailHover(cornerRadius: 0, enabled: !model.isPicked(conversation.id))
@@ -824,12 +866,14 @@ struct MailConversationListView: View {
             Text(title)
                 .font(.app(.footnote, weight: .semibold))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 4)
+                .frame(height: MailColumnWidths.headerHeight)
             Divider()
         }
+        // Opaque: rows scroll under the pinned header.
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func bundleRow(sender: String, conversations: [MailConversationSummary]) -> some View {

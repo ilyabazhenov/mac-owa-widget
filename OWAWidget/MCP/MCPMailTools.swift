@@ -1221,7 +1221,7 @@ final class MCPMailTools {
             throw ToolError("`\(name)` contains bidirectional control characters (U+202A–U+202E, U+2066–U+2069), which make text display differently from what is sent. Remove them.")
         }
         for (name, text) in [("subject", subjectArgument), ("body", body)] where MCPMeetingTextPolicy.containsHiddenCharacters(text) {
-            throw ToolError("`\(name)` contains invisible characters (zero-width spaces, Unicode tags, variation selectors, control characters), which the user cannot see in the confirmation. Remove them.")
+            throw ToolError("`\(name)` contains invisible characters (zero-width spaces, Unicode tags, variation selectors, blank Braille cells, control characters), which the user cannot see in the confirmation. Remove them.")
         }
 
         var original: MailMessage?

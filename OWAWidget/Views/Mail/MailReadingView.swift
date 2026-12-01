@@ -379,22 +379,21 @@ struct MailMessageCard: View {
 
     private var recipients: some View {
         VStack(alignment: .leading, spacing: 1) {
-            if !message.to.isEmpty {
-                Text(localization.tr("mail.recipients.to", names(message.to))).lineLimit(2)
-            }
-            if !message.cc.isEmpty {
-                Text(localization.tr("mail.recipients.cc", names(message.cc))).lineLimit(2)
-            }
-            if !message.bcc.isEmpty {
-                Text(localization.tr("mail.recipients.bcc", names(message.bcc))).lineLimit(2)
+            let lists: [(key: String, list: [MailAddress])] = [
+                ("mail.recipients.to", message.to), ("mail.recipients.cc", message.cc), ("mail.recipients.bcc", message.bcc),
+            ]
+            let paragraphs = lists.filter { !$0.list.isEmpty }.map { localization.tr($0.key, names($0.list)) }
+            if !paragraphs.isEmpty {
+                // Not plain `Text` + `lineLimit` + `textSelection`: see `ClampedSelectableText`.
+                ClampedSelectableText(paragraphs: paragraphs, lineLimit: 2, localization: localization)
             }
             if message.hiddenRecipientCount > 0 {
                 Text(localization.tr("mail.recipients.more", message.hiddenRecipientCount))
+                    .textSelection(.enabled)
             }
         }
         .font(.app(.footnote))
         .foregroundStyle(.secondary)
-        .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
     }
 

@@ -1041,7 +1041,7 @@ final class MCPCalendarTools {
         where MCPMeetingTextPolicy.containsHiddenCharacters(text) {
             throw ArgumentError(
                 "`\(name)` contains invisible characters (zero-width spaces, Unicode tags, variation selectors, "
-                    + "control characters), which the user cannot see in the confirmation. Remove them."
+                    + "blank Braille cells, control characters), which the user cannot see in the confirmation. Remove them."
             )
         }
         let account = try exchangeAccount(arguments)
@@ -1196,7 +1196,7 @@ final class MCPCalendarTools {
         if MCPMeetingTextPolicy.containsHiddenCharacters(comment) {
             throw ArgumentError(
                 "`comment` contains invisible characters (zero-width spaces, Unicode tags, variation selectors, "
-                    + "control characters), which the user cannot see in the confirmation. Remove them."
+                    + "blank Braille cells, control characters), which the user cannot see in the confirmation. Remove them."
             )
         }
         if !sendResponse, !comment.isEmpty {
@@ -1424,7 +1424,7 @@ final class MCPCalendarTools {
         if MCPMeetingTextPolicy.containsHiddenCharacters(message) {
             throw ArgumentError(
                 "`message` contains invisible characters (zero-width spaces, Unicode tags, variation selectors, "
-                    + "control characters), which the user cannot see in the confirmation. Remove them."
+                    + "blank Braille cells, control characters), which the user cannot see in the confirmation. Remove them."
             )
         }
         let notifyOrganizer = try optionalBool(arguments, "notify_organizer") ?? true

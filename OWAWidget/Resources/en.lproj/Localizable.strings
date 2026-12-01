@@ -599,6 +599,8 @@
 "mail.recipients.cc" = "Cc: %@";
 "mail.recipients.bcc" = "Bcc: %@";
 "mail.recipients.more" = "and %d more";
+"text.clamped.expand" = "Show all";
+"text.clamped.collapse" = "Show less";
 "mail.action.reply" = "Reply";
 "mail.action.replyAll" = "Reply All";
 "mail.action.forward" = "Forward";
@@ -788,6 +790,7 @@
 "mail.section.today" = "Today";
 "mail.section.yesterday" = "Yesterday";
 "mail.section.earlier" = "Earlier";
+"mail.section.pinned" = "Pinned";
 "mail.list.invitationAt" = "%@, %@–%@";
 "mail.list.meetingCancelled" = "Meeting cancelled";
 "mail.digest.allClear" = "All read";

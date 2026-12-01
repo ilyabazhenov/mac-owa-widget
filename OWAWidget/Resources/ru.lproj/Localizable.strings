@@ -599,6 +599,8 @@
 "mail.recipients.cc" = "Копия: %@";
 "mail.recipients.bcc" = "Скрытая копия: %@";
 "mail.recipients.more" = "и ещё %d";
+"text.clamped.expand" = "Показать полностью";
+"text.clamped.collapse" = "Свернуть";
 "mail.action.reply" = "Ответить";
 "mail.action.replyAll" = "Всем";
 "mail.action.forward" = "Переслать";
@@ -788,6 +790,7 @@
 "mail.section.today" = "Сегодня";
 "mail.section.yesterday" = "Вчера";
 "mail.section.earlier" = "Ранее";
+"mail.section.pinned" = "Закреплённые";
 "mail.list.invitationAt" = "%@, %@–%@";
 "mail.list.meetingCancelled" = "Встреча отменена";
 "mail.digest.allClear" = "Всё прочитано";

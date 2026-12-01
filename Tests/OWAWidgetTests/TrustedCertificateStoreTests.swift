@@ -226,23 +226,6 @@ final class TrustedCertificateStoreTests: XCTestCase {
         XCTAssertFalse(broken.exists(TrustedCertificateStore.storageName))
     }
 
-    // MARK: - Legacy payload parsing
-
-    func testParseFingerprintsSplitsNewlineSeparatedPayload() {
-        XCTAssertEqual(TrustedCertificateStore.parseFingerprints("aa11\nbb22"), ["aa11", "bb22"])
-    }
-
-    func testParseFingerprintsIgnoresBlankLines() {
-        XCTAssertEqual(TrustedCertificateStore.parseFingerprints("\naa11\n\n\n"), ["aa11"])
-    }
-
-    func testParseFingerprintsOfEmptyPayloadIsEmpty() {
-        // An empty result must never be mistaken for a successful read: the drain deletes the
-        // Keychain item only after `legacyPayload` returned something, not on an empty parse.
-        XCTAssertTrue(TrustedCertificateStore.parseFingerprints("").isEmpty)
-        XCTAssertTrue(TrustedCertificateStore.parseFingerprints("\n\n").isEmpty)
-    }
-
     func testFingerprintsAreNotStoredInCleartext() throws {
         let key = TrustedCertificateStore.key(host: "mail.example.com", port: 443)
         TrustedCertificateStore.trust(fingerprint: "deadbeef", forKey: key)

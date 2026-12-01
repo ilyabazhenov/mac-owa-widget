@@ -8,9 +8,9 @@ import Foundation
 /// - bidirectional controls (RLO and friends) reorder what is displayed — `moc.live@ivan` shows
 ///   as `ivan@evil.com` — and plain meeting text never needs them: refused;
 /// - other invisible characters (zero-width spaces, BOM, Unicode tags, variation selectors,
-///   Hangul fillers, C1 controls) draw nothing and leave the character count alone, so a short
-///   visible line can carry any amount of hidden text to the recipient: refused. Only joiners,
-///   variation selectors and tags where emoji need them pass;
+///   Hangul fillers, blank Braille cells, C1 controls) draw nothing and leave the character
+///   count alone, so a short visible line can carry any amount of hidden text to the recipient:
+///   refused. Only joiners, variation selectors and tags where emoji need them pass;
 /// - spaces that look like a plain space (no-break, en, thin…) become one, and spaces at line
 ///   ends go: either way they could carry text the panel does not show;
 /// - addresses must be plain ASCII: Exchange addresses are, and a lookalike Cyrillic letter in a
@@ -32,6 +32,10 @@ enum MCPMeetingTextPolicy {
                 if value == 0x09 || value == 0x0A || value == 0x0D { continue }
                 return true
             }
+            // A blank Braille cell is an ordinary symbol, not default-ignorable, yet draws nothing:
+            // a run of them wraps into empty lines that push the rest of a field below what the
+            // panel shows. The other Braille patterns draw dots and pass.
+            if value == 0x2800 { return true }
             guard scalar.properties.isDefaultIgnorableCodePoint else { continue }
             let previous = index > 0 ? scalars[index - 1] : nil
             let next = index + 1 < scalars.count ? scalars[index + 1] : nil

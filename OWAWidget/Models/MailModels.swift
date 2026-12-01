@@ -160,6 +160,8 @@ struct MailConversationSummary: Identifiable, Hashable, Sendable {
     /// message's id, and `messageConversationID` its conversation.
     var isSingleMessage = false
     var messageConversationID: String?
+    /// Pinned to the top of the folder in OWA.
+    var isPinned = false
 
     /// The conversation the row belongs to: what the unread check and the thread cache know it by.
     var conversationKey: String { isSingleMessage ? (messageConversationID ?? id) : id }
@@ -213,7 +215,18 @@ struct MailConversationSummary: Identifiable, Hashable, Sendable {
         copy.hasExternalBanner = hasExternalBanner
         copy.isSingleMessage = isSingleMessage
         copy.messageConversationID = messageConversationID
+        copy.isPinned = isPinned
         return copy
+    }
+}
+
+/// OWA's "Pin": it moves the item's renew time far into the future, which is what keeps it atop a
+/// list sorted by `LastDeliveryOrRenewTime`. A renew time in the past is a snoozed item that came
+/// back, not a pin; a day's margin keeps a skewed clock from pinning anything.
+enum MailPinning {
+    static func isPinned(renew: Date?, now: Date = Date()) -> Bool {
+        guard let renew else { return false }
+        return renew > now.addingTimeInterval(86_400)
     }
 }
 
@@ -431,6 +444,8 @@ struct MailListItem: Identifiable, Hashable, Sendable {
     var parentFolderID: String?
     /// The preview opened with the organization's "external sender" warning (stripped from it).
     var hasExternalBanner = false
+    /// Pinned to the top of the folder in OWA.
+    var isPinned = false
 
     /// The message as a row of a list that shows messages, not conversations: a conversation of
     /// one, under the message's own id.
@@ -458,6 +473,7 @@ struct MailListItem: Identifiable, Hashable, Sendable {
         row.itemClasses = itemClass.map { [$0] } ?? []
         row.hasExternalBanner = hasExternalBanner
         row.messageConversationID = conversationID
+        row.isPinned = isPinned
         row.isSingleMessage = true
         return row
     }

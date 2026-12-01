@@ -148,6 +148,12 @@ enum MailListRow: Identifiable, Equatable {
         }
     }
 
+    /// Pinned in OWA (a bundle never holds a pinned conversation).
+    var isPinned: Bool {
+        if case .conversation(let conversation) = self { return conversation.isPinned }
+        return false
+    }
+
     /// The date the row sorts by: a bundle sits at its newest conversation.
     var date: Date? {
         switch self {
@@ -161,13 +167,14 @@ enum MailListRow: Identifiable, Equatable {
     static func rows(_ conversations: [MailConversationSummary], bundleAutomated: Bool) -> [MailListRow] {
         guard bundleAutomated else { return conversations.map { .conversation($0) } }
         var bySender: [String: [MailConversationSummary]] = [:]
-        for conversation in conversations where conversation.isAutomated {
+        // A pinned conversation stays on its own: folded into a bundle it would leave the top.
+        for conversation in conversations where conversation.isAutomated && !conversation.isPinned {
             bySender[conversation.primarySender, default: []].append(conversation)
         }
         var rows: [MailListRow] = []
         var placed = Set<String>()
         for conversation in conversations {
-            if conversation.isAutomated, let group = bySender[conversation.primarySender], group.count > 1 {
+            if conversation.isAutomated, !conversation.isPinned, let group = bySender[conversation.primarySender], group.count > 1 {
                 if placed.insert(conversation.primarySender).inserted {
                     rows.append(.bundle(sender: conversation.primarySender, conversations: group))
                 }

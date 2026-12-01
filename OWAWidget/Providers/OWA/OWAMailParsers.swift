@@ -230,12 +230,15 @@ enum OWAMailParsers {
         guard let id = idValue(dict["ConversationId"]) else { return nil }
         let refs = (dict["ItemIds"] as? [Any] ?? []).compactMap(itemRef)
         let preview = MailExternalBanner.strip(previewText(dict["Preview"]))
+        let renew = date(dict["LastDeliveryOrRenewTime"])
+        let pinned = MailPinning.isPinned(renew: renew)
         var summary = MailConversationSummary(
             id: id,
             topic: (dict["ConversationTopic"] as? String) ?? "",
             senders: (dict["UniqueSenders"] as? [Any] ?? []).compactMap { $0 as? String },
             recipients: (dict["UniqueRecipients"] as? [Any] ?? []).compactMap { $0 as? String },
-            lastDelivery: date(dict["LastDeliveryTime"]) ?? date(dict["LastDeliveryOrRenewTime"]),
+            // A pin's renew time is a date far ahead, not when the mail came.
+            lastDelivery: date(dict["LastDeliveryTime"]) ?? (pinned ? nil : renew),
             messageCount: int(dict["MessageCount"]) ?? max(1, refs.count),
             globalMessageCount: int(dict["GlobalMessageCount"]) ?? int(dict["MessageCount"]) ?? max(1, refs.count),
             unreadCount: int(dict["UnreadCount"]) ?? 0,
@@ -252,6 +255,7 @@ enum OWAMailParsers {
         summary.senderEmail = string(dict["SenderSMTPAddress"]) ?? address(dict["From"])?.email
         summary.itemClasses = (dict["ItemClasses"] as? [Any] ?? []).compactMap { $0 as? String }
         summary.hasExternalBanner = preview.found
+        summary.isPinned = pinned
         return summary
     }
 
@@ -286,13 +290,15 @@ enum OWAMailParsers {
         guard let ref = itemRef(dict["ItemId"]) else { return nil }
         let preview = MailExternalBanner.strip(previewText(dict["Preview"]))
         let itemClass = dict["ItemClass"] as? String
+        let renew = date(dict["ReceivedOrRenewTime"])
+        let pinned = MailPinning.isPinned(renew: renew)
         var item = MailListItem(
             ref: ref,
             conversationID: idValue(dict["ConversationId"]),
             subject: (dict["Subject"] as? String) ?? "",
             from: address(dict["From"]) ?? address(dict["Sender"]),
             displayTo: (dict["DisplayTo"] as? String) ?? "",
-            received: date(dict["DateTimeReceived"]) ?? date(dict["ReceivedOrRenewTime"]),
+            received: date(dict["DateTimeReceived"]) ?? (pinned ? nil : renew),
             isRead: bool(dict["IsRead"]),
             hasAttachments: bool(dict["HasAttachments"]),
             importance: MailImportance(owaValue: dict["Importance"] as? String),
@@ -306,6 +312,7 @@ enum OWAMailParsers {
         item.isProtected = bool(dict["HasIrm"])
         item.parentFolderID = idValue(dict["ParentFolderId"])
         item.hasExternalBanner = preview.found
+        item.isPinned = pinned
         return item
     }
 

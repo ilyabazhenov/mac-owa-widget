@@ -93,13 +93,13 @@ struct MCPClientApprovalView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Text([request.executablePath, request.script].compactMap { $0 }.joined(separator: " "))
-                .font(.app(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .lineLimit(4)
-                .truncationMode(.middle)
-                .fixedSize(horizontal: false, vertical: true)
+            ClampedSelectableText(
+                paragraphs: [[request.executablePath, request.script].compactMap { $0 }.joined(separator: " ")],
+                lineLimit: 4, truncationMode: .middle, localization: localization
+            )
+            .font(.app(.caption, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             if let note = kindNote {
                 Label(note, systemImage: "exclamationmark.triangle.fill")
                     .font(.app(.footnote))

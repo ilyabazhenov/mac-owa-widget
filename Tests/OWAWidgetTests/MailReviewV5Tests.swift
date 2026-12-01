@@ -50,10 +50,55 @@ final class MailReviewV5Tests: XCTestCase {
         let day: (Int) -> Date = { AppTimeZone.calendar.date(byAdding: .day, value: -$0, to: now)! }
         let starts = MailPresentation.sectionStarts([day(0), day(0), day(1), day(3), day(3), day(9), day(30)], now: now)
         XCTAssertEqual(starts, [0, nil, 1, 3, nil, 7, nil])
+        let sections = MailPresentation.sections([0, 0, 1, 3, 3, 9, 30], date: { day($0) }, now: now)
+        XCTAssertEqual(sections.map(\.bucket), [0, 1, 3, 7])
+        XCTAssertEqual(sections.map(\.rows), [[0, 0], [1], [3, 3], [9, 30]], "every row lands in exactly one section, in order")
+        XCTAssertEqual(Set(sections.map(\.id)).count, sections.count)
+        XCTAssertTrue(MailPresentation.sections([Int](), date: { day($0) }, now: now).isEmpty)
+
+        // Pinned rows (here: negative) come first under their own header, even when the server
+        // put one further down; the rest keeps its day sections.
+        let pinned = MailPresentation.sections([-1, -3, 0, -2, 1], date: { day(abs($0)) }, isPinned: { $0 < 0 }, now: now)
+        XCTAssertEqual(pinned.map(\.bucket), [MailPresentation.pinnedBucket, 0, 1])
+        XCTAssertEqual(pinned.map(\.rows), [[-1, -3, -2], [0], [1]])
+        XCTAssertEqual(Set(pinned.map(\.id)).count, pinned.count)
+        XCTAssertEqual(MailPresentation.sectionTitle(MailPresentation.pinnedBucket, sample: nil, localization: localization), "Закреплённые")
         XCTAssertEqual(MailPresentation.sectionTitle(0, sample: now, localization: localization), "Сегодня")
         XCTAssertEqual(MailPresentation.sectionTitle(7, sample: nil, localization: localization), "Ранее")
         XCTAssertEqual(MailPresentation.rowTime(day(1), localization: localization, now: now), localization.shortTime(day(1)))
         XCTAssertFalse(MailPresentation.rowTime(day(30), localization: localization, now: now).contains(":"))
+    }
+
+    func testPinnedConversations() throws {
+        let now = Date()
+        XCTAssertTrue(MailPinning.isPinned(renew: now.addingTimeInterval(86_400 * 365 * 2000), now: now), "OWA's pin: far ahead")
+        XCTAssertFalse(MailPinning.isPinned(renew: now.addingTimeInterval(-3600), now: now), "a snoozed item that came back")
+        XCTAssertFalse(MailPinning.isPinned(renew: now.addingTimeInterval(600), now: now), "clock skew")
+        XCTAssertFalse(MailPinning.isPinned(renew: nil, now: now))
+
+        let pinned = try XCTUnwrap(OWAMailParsers.conversation(from: [
+            "ConversationId": ["Id": "C1"], "ConversationTopic": "Pinned",
+            "LastDeliveryTime": "2026-11-27T18:54:00+04:00", "LastDeliveryOrRenewTime": "4500-09-01T00:00:00Z",
+        ]))
+        XCTAssertTrue(pinned.isPinned)
+        XCTAssertEqual(pinned.lastDelivery, OWAMailParsers.date("2026-11-27T18:54:00+04:00"), "the row shows when the mail came")
+        XCTAssertTrue(pinned.with(unreadCount: 0).isPinned, "copies keep the pin")
+        let renewOnly = try XCTUnwrap(OWAMailParsers.conversation(from: [
+            "ConversationId": ["Id": "C2"], "LastDeliveryOrRenewTime": "4500-09-01T00:00:00Z",
+        ]))
+        XCTAssertNil(renewOnly.lastDelivery, "a pin's date is not a delivery date")
+        let plain = try XCTUnwrap(OWAMailParsers.conversation(from: [
+            "ConversationId": ["Id": "C3"], "LastDeliveryTime": "2026-11-27T18:54:00+04:00",
+            "LastDeliveryOrRenewTime": "2026-11-27T18:54:00+04:00",
+        ]))
+        XCTAssertFalse(plain.isPinned)
+
+        var bot = conversation("B1", from: "Bitbucket")
+        bot.isPinned = true
+        let rows = MailListRow.rows([bot, conversation("B2", from: "Bitbucket"), conversation("B3", from: "Bitbucket")], bundleAutomated: true)
+        XCTAssertEqual(rows.map(\.id), ["B1", "bundle:Bitbucket"], "a pinned conversation stays out of the bundle")
+        XCTAssertTrue(rows[0].isPinned)
+        XCTAssertFalse(rows[1].isPinned)
     }
 
     func testMeetingLine() {

@@ -10,7 +10,8 @@ import Security
 /// silently add one would defeat the pin. That used to be the reason they lived in the Keychain.
 /// ``SecureStore`` gives the same guarantee through the AES-GCM authentication tag, so they moved
 /// out — and with them went a whole keychain item, which is one authorization dialog the user no
-/// longer sees after every Sparkle update.
+/// longer sees after every Sparkle update. What the old builds left in the Keychain is deleted
+/// unread: see ``purgeLegacyKeychainItems()``.
 ///
 /// Access is thread-safe: the static API is called from the `URLSession` delegate queue.
 enum TrustedCertificateStore {
@@ -152,7 +153,6 @@ enum TrustedCertificateStore {
         var current = loadedCache()
         current.removeValue(forKey: key)
         persist(current)
-        deleteLegacyKeychainItem(account: key)
     }
 
     // MARK: - Backing state
@@ -160,28 +160,8 @@ enum TrustedCertificateStore {
     /// Caller must hold `lock`.
     private static func loadedCache() -> [String: Set<String>] {
         if let cache { return cache }
-        var loaded = (backing.load() ?? [:]).mapValues(Set.init)
-
-        let migrated = readLegacyKeychainItems()
-        if !migrated.isEmpty {
-            for (key, fingerprints) in migrated {
-                loaded[key, default: []].formUnion(fingerprints)
-            }
-            // Delete the originals only once the encrypted copy is actually on disk. Writing can
-            // fail — the master key is itself a Keychain item the user can decline — and a pin the
-            // user set by hand must never be dropped on the strength of a write that did not
-            // happen. If it fails, this session still works from `cache` and the next launch
-            // retries the whole drain.
-            if persist(loaded) {
-                for account in migrated.keys {
-                    deleteLegacyKeychainItem(account: account)
-                }
-                DiagnosticLog.event("TrustedCertificateStore migrated hosts=\(migrated.count) from keychain")
-            } else {
-                DiagnosticLog.event("TrustedCertificateStore migration deferred hosts=\(migrated.count)")
-            }
-        }
-
+        purgeLegacyKeychainItems()
+        let loaded = (backing.load() ?? [:]).mapValues(Set.init)
         cache = loaded
         return loaded
     }
@@ -193,77 +173,28 @@ enum TrustedCertificateStore {
         return backing.save(value.mapValues { $0.sorted() })
     }
 
-    // MARK: - Legacy Keychain drain
+    // MARK: - Legacy Keychain items
 
-    /// Reads every fingerprint the old build stored in the Keychain. **Read-only** — deleting is
-    /// the caller's job, and only after the encrypted copy has been written.
+    /// Deletes, unread, whatever is left under the service the pre-v1.0.49 builds pinned into.
     ///
-    /// Reading costs one authorization dialog on the first launch after the update — the same one
-    /// the old build showed anyway — and deleting afterwards means it never comes back.
-    private static func readLegacyKeychainItems() -> [String: Set<String>] {
-        // Never under test. This touches real login-keychain items, and the suite runs on the
-        // developer's own machine against their live trusted-certificate entries.
-        guard !SecureStore.isRunningTests else { return [:] }
-
-        // Two passes on purpose. The macOS file-based keychain does not return item *data* for a
-        // `kSecMatchLimitAll` query — asking for both at once yields attributes and nothing else —
-        // so enumerate the accounts first, then fetch each payload individually.
-        let enumerate: [CFString: Any] = [
+    /// Those pins used to be migrated into ``SecureStore`` on every launch, and that was a hole:
+    /// any process of the user can add a generic-password item under this service with an
+    /// "any application" ACL (`security add-generic-password -A`), which reads without a dialog,
+    /// and the drain would then pin the planted fingerprint for good — a silent MITM pin, the one
+    /// thing this store exists to prevent. Nobody still needs the drain (v1.0.49 shipped in August
+    /// 2026), so nothing under this service is trusted any more: a user coming from an older build
+    /// confirms the certificate once more. Deleting needs no authorization (the file-based
+    /// keychain lets any signature delete an item) and costs one query per launch.
+    private static func purgeLegacyKeychainItems() {
+        // Never under test: this touches the developer's own login keychain.
+        guard !SecureStore.isRunningTests else { return }
+        let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
-            kSecAttrService: legacyKeychainService,
-            kSecReturnAttributes: true,
-            kSecMatchLimit: kSecMatchLimitAll
+            kSecAttrService: legacyKeychainService
         ]
-        var result: AnyObject?
-        guard SecItemCopyMatching(enumerate as CFDictionary, &result) == errSecSuccess,
-              let items = result as? [[CFString: Any]]
-        else { return [:] }
-
-        var migrated: [String: Set<String>] = [:]
-        for item in items {
-            guard let account = item[kSecAttrAccount] as? String else { continue }
-
-            // Reading needs authorization and can fail — dialog dismissed, keychain locked. Skip
-            // such items entirely so the next launch retries; nothing here removes anything.
-            guard let joined = legacyPayload(account: account) else { continue }
-
-            let fingerprints = Self.parseFingerprints(joined)
-            guard !fingerprints.isEmpty else {
-                // Nothing to lose, so this one can go immediately.
-                deleteLegacyKeychainItem(account: account)
-                continue
-            }
-            migrated[account] = fingerprints
+        // On macOS `SecItemDelete` removes every item that matches, not just the first.
+        if SecItemDelete(query as CFDictionary) == errSecSuccess {
+            DiagnosticLog.event("TrustedCertificateStore purged legacy keychain pins unread")
         }
-        return migrated
-    }
-
-    /// Newline-separated hex fingerprints, as the Keychain payload stored them.
-    static func parseFingerprints(_ payload: String) -> Set<String> {
-        Set(payload.split(separator: "\n").map(String.init).filter { !$0.isEmpty })
-    }
-
-    private static func legacyPayload(account: String) -> String? {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: legacyKeychainService,
-            kSecAttrAccount: account,
-            kSecReturnData: true,
-            kSecMatchLimit: kSecMatchLimitOne
-        ]
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data
-        else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    private static func deleteLegacyKeychainItem(account: String) {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: legacyKeychainService,
-            kSecAttrAccount: account
-        ]
-        SecItemDelete(query as CFDictionary)
     }
 }

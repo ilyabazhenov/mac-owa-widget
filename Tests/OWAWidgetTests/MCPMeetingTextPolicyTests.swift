@@ -18,6 +18,15 @@ final class MCPMeetingTextPolicyTests: XCTestCase {
         XCTAssertFalse(MCPMeetingTextPolicy.containsHiddenCharacters("Обычный текст"))
     }
 
+    /// U+2800 is not default-ignorable, but a run of it wraps into blank lines inside a line that
+    /// starts with visible text, and the rest of the field slides below the panel's view.
+    func testBlankBrailleCellIsHidden() {
+        let padded = "Обсудим планы" + String(repeating: "\u{2800}", count: 3000) + "текст письма"
+        XCTAssertTrue(MCPMeetingTextPolicy.containsHiddenCharacters(padded))
+        XCTAssertTrue(MCPMeetingTextPolicy.containsHiddenCharacters("\u{2800}"))
+        XCTAssertFalse(MCPMeetingTextPolicy.containsHiddenCharacters("Шрифт Брайля: \u{2801}\u{2803}\u{2809}"))
+    }
+
     /// Text hidden in characters that draw nothing: the panel would show only the visible part.
     func testInvisibleCarriersAreDetected() {
         func tags(_ ascii: String) -> String {
