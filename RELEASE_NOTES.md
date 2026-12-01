@@ -1,3 +1,61 @@
+## v1.0.66 - 2026-12-01
+
+### RU
+
+#### Почта
+
+- **Закреплённые письма — отдельным разделом.** Письма, закреплённые в OWA, собраны вверху списка под заголовком «Закреплённые». Остальные, как и раньше, идут по дням. Раньше закреплённые письма получали заголовки своих дней, и под ними обычный список начинался со второго «Сегодня». Время у закреплённого письма показано с днём («Пт 18:54»), и оно не сворачивается в группу системного отправителя.
+- **Заголовки разделов не уезжают.** При прокрутке списка наверху остаётся заголовок текущего раздела («Сегодня», «Пятница, 27 ноября», «Ранее»). Верхние линии списка, письма и повестки теперь на одной высоте.
+- **Вложения любого размера.** «Сохранить» и «Просмотр» в окне почты больше не отказывают файлам больше 25 МБ: вложение качается сразу на диск. Сохранённый файл открывается с обычными правами. Файл с тем же именем заменяется, только когда новый уже скачан.
+- **Длинный список получателей больше не наезжает на письмо.** Раньше клик по строке «Кому» с десятками имён разворачивал её поверх блока встречи. Теперь не влезшие строки раскрывает кнопка «Показать полностью». Так же устроены объяснение ссылки и команда MCP-клиента в окне вопроса о клиенте.
+
+#### Безопасность
+
+- **Пароль привязан к серверу.** Пароль в связке хранится вместе с сервером, портом и логином, для которых его ввели: аккаунт, у которого кто-то поменял сервер, пароль не получит. Ничего вводить заново не нужно, кроме одного случая: если аккаунт остался ещё из очень старой сборки, где хранился в открытых настройках, пароль придётся ввести один раз.
+- **Аккаунт без пароля больше не пропадает молча.** Если у аккаунта Exchange нет годного пароля, в поповере появится баннер со ссылкой в настройки.
+- **Доверенные сертификаты — только из зашифрованного хранилища.** Сборки до v1.0.49 хранили подтверждённые сертификаты в связке, и приложение переносило их оттуда при каждом запуске. Подложенный в связку элемент мог бы так навсегда добавить чужой сертификат. Теперь старые элементы удаляются не читая. Если вы обновляетесь со сборки старше v1.0.49, приложение один раз попросит подтвердить сертификат сервера.
+
+#### MCP: что изменилось
+
+- **`get_mail_attachment` — файлы до 150 МБ** (было 25 МБ). В памяти приложение держит не больше одного такого файла.
+- **Клиенты спрашиваются точнее.** Отдельно от обычного запуска спрашиваются: подключение к сокету в обход моста, Electron-приложение в режиме Node, запуск с модулем предзагрузки (`-r`, `--require`, `--import`, `--loader`, в том числе из `NODE_OPTIONS`) и с отладчиком (`--inspect*`, `--remote-debugging-*`). Раньше `node -r другой.js разрешённый.js` получал разрешение `разрешённый.js`. Клиенты с `-r` в командной строке после обновления спросят разрешение один раз заново.
+- **Невидимые символы.** Пустая клетка Брайля (U+2800) отвергается в тексте встречи, ответа на приглашение и письма (`create_meeting`, `cancel_meeting`, `respond_to_meeting`, `prepare_mail`) так же, как символы нулевой ширины: цепочкой таких клеток можно было увести часть текста за край окна подтверждения.
+- **Окно подтверждения встречи** показывает всех участников, если домен вашей организации не удалось определить.
+
+#### Установка
+
+1. Скачайте `.zip`, распакуйте и перенесите `OWAWidget.app` в `/Applications`.
+2. Запустите приложение — дополнительных шагов не нужно.
+3. Все последующие обновления устанавливаются автоматически через кнопку «Установить» внутри приложения.
+
+### EN
+
+#### Mail
+
+- **Pinned emails get their own section.** Emails pinned in OWA are gathered at the top of the list under "Pinned"; the rest are grouped by day as before. Pinned emails used to get their own day headers, and the ordinary list below them started with a second "Today". A pinned email's time includes the day ("Fri 18:54"), and it is never folded into a system sender's group.
+- **Section headers stay put.** While you scroll, the current section's header ("Today", "Friday, 27 November", "Earlier") stays at the top. The top dividers of the list, the email and the agenda now line up.
+- **Attachments of any size.** "Save" and "Preview" in the mail window no longer refuse files over 25 MB: the attachment is downloaded straight to disk. The saved file gets ordinary permissions, and a file with the same name is replaced only once the new one has fully arrived.
+- **A long recipient list no longer covers the email.** Clicking a "To" line with dozens of names used to unfold it over the meeting box below. Lines that don't fit now open with "Show all". The link explanation and the MCP client's command line in the client question work the same way.
+
+#### Security
+
+- **The password is bound to its server.** The password in the Keychain is stored together with the server, port and login it was entered for, so an account whose server was changed behind your back does not get it. Nothing needs to be re-entered, with one exception: an account left over from a very old build that kept it in plain settings asks for its password once.
+- **An account without a password no longer vanishes silently.** If an Exchange account has no usable password, the popover shows a banner linking to Settings.
+- **Trusted certificates come only from encrypted storage.** Builds before v1.0.49 kept confirmed certificates in the Keychain, and the app moved them over on every launch, so an item planted there could have trusted a stranger's certificate for good. Those old items are now deleted unread. If you are updating from a build older than v1.0.49, the app asks you to confirm the server's certificate once more.
+
+#### MCP: what changed
+
+- **`get_mail_attachment` handles files up to 150 MB** (was 25 MB). The app keeps at most one such file in memory.
+- **Clients are asked about more precisely.** These are asked about separately from a plain launch: connecting to the socket without the bridge, an Electron app running as Node, a launch with a preload module (`-r`, `--require`, `--import`, `--loader`, including via `NODE_OPTIONS`) and with a debugger (`--inspect*`, `--remote-debugging-*`). `node -r other.js allowed.js` used to get `allowed.js`'s permission. Clients with `-r` on their command line will be asked once more after the update.
+- **Invisible characters.** A blank Braille cell (U+2800) is refused in meeting, invitation-reply and email text (`create_meeting`, `cancel_meeting`, `respond_to_meeting`, `prepare_mail`) just like zero-width characters: a run of them could push part of the text past the edge of the confirmation window.
+- **The meeting confirmation window** lists every attendee when your organisation's domain could not be determined.
+
+#### Installation
+
+1. Download the `.zip`, unzip it and move `OWAWidget.app` to `/Applications`.
+2. Launch the app — no extra steps needed.
+3. All subsequent updates install automatically via the "Install" button inside the app.
+
 ## v1.0.65 - 2026-11-25
 
 ### RU
