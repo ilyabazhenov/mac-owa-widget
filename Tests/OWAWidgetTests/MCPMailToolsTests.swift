@@ -65,6 +65,8 @@ final class MCPMailToolsTests: XCTestCase {
             [MailFolder(id: "F-INBOX-FULL-ID-0000000000", distinguishedID: "inbox", displayName: "Inbox", parentID: nil, unreadCount: 7, totalCount: 10, childFolderCount: 0)]
         }
         /// Pages of `listPageSize` conversations, as Exchange's `FindConversation`; `nil`: one page with all.
+        /// As on a live mailbox, a page after a cursor (`SeekToConditionPageView`) starts with the
+        /// conversation it was asked after.
         var listPageSize: Int?
         func setListPageSize(_ size: Int?) { listPageSize = size }
         private(set) var listCursors: [MailListCursor] = []
@@ -74,7 +76,7 @@ final class MCPMailToolsTests: XCTestCase {
             let list = filter == .unread ? conversations.filter(\.isUnread) : conversations
             guard let listPageSize else { return MailConversationPage(conversations: list, totalInView: list.count, nextCursor: nil) }
             var start = 0
-            if case .after(let key) = cursor, let index = list.firstIndex(where: { $0.instanceKey == key }) { start = index + 1 }
+            if case .after(let key) = cursor, let index = list.firstIndex(where: { $0.instanceKey == key }) { start = index }
             let page = Array(list[start..<min(start + listPageSize, list.count)])
             let more = start + page.count < list.count
             return MailConversationPage(
@@ -563,7 +565,91 @@ final class MCPMailToolsTests: XCTestCase {
         XCTAssertEqual(second["threads"]?.arrayValue?.map { $0["subject"]?.stringValue }, ["Встройка панели: шаг 25"])
         XCTAssertNil(second["next_cursor"], "the folder ended")
         let cursors = await provider.listCursors
-        XCTAssertEqual(cursors, [.first, .after(instanceKey: "KEY-M9"), .after(instanceKey: "KEY-M19")])
+        XCTAssertEqual(cursors, [.first, .after(instanceKey: "KEY-M9"), .after(instanceKey: "KEY-M18"), .after(instanceKey: "KEY-M27")])
+    }
+
+    /// The thread ids of a `list_mail` answer.
+    private func threadIDs(_ found: [String: JSONValue]) throws -> [String] {
+        try XCTUnwrap(found["threads"]?.arrayValue).map { try XCTUnwrap($0["thread_id"]?.stringValue) }
+    }
+
+    /// Follows `next_cursor` to the end of the folder: every thread id given, in order.
+    private func listAll(_ arguments: [String: JSONValue], calls: inout Int) async throws -> [String] {
+        let tools = makeTools()
+        var ids: [String] = []
+        var cursor: String?
+        repeat {
+            var request = arguments
+            if let cursor { request["cursor"] = .string(cursor) }
+            let found = try object(await tools.call(name: "list_mail", arguments: request, client: nil))
+            ids += try threadIDs(found)
+            cursor = found["next_cursor"]?.stringValue
+            calls += 1
+        } while cursor != nil && calls < 40
+        return ids
+    }
+
+    /// Exchange starts the page after a cursor with the conversation it was asked after: going on
+    /// with `next_cursor` gives each thread once and reaches the end of the folder.
+    func testCursorPagesGiveEachThreadOnce() async throws {
+        await provider.set(conversations: mixedResults(30, peopleEvery: 3), threads: [])
+        await provider.setListPageSize(10)
+        for limit in [1, 7, 10, 25] {
+            var calls = 0
+            let ids = try await listAll(["limit": .int(Int64(limit))], calls: &calls)
+            XCTAssertEqual(ids.count, 30, "limit \(limit): \(ids)")
+            XCTAssertEqual(Set(ids).count, 30, "limit \(limit): \(ids)")
+            XCTAssertLessThan(calls, 40, "limit \(limit): the cursor reached the end")
+        }
+    }
+
+    /// One call over two pages (the live case: `limit: 50`, pages of 25) has no repeat where
+    /// the second page begins.
+    func testOneCallOverTwoPagesGivesEachThreadOnce() async throws {
+        await provider.set(conversations: mixedResults(40, peopleEvery: 1), threads: [])
+        await provider.setListPageSize(25)
+        let found = try object(await makeTools().call(name: "list_mail", arguments: ["limit": 50], client: nil))
+        let ids = try threadIDs(found)
+        XCTAssertEqual(ids.count, 40)
+        XCTAssertEqual(Set(ids).count, 40)
+        XCTAssertNil(found["next_cursor"], "the folder ended")
+    }
+
+    /// With `only`, as live with `only: people, limit: 30`: no repeat within a call or across calls.
+    func testFilteredListGivesEachThreadOnce() async throws {
+        await provider.set(conversations: mixedResults(60, peopleEvery: 2), threads: [])
+        await provider.setListPageSize(25)
+        let first = try object(await makeTools().call(name: "list_mail", arguments: ["only": "people", "limit": 30], client: nil))
+        let firstIDs = try threadIDs(first)
+        XCTAssertEqual(firstIDs.count, Set(firstIDs).count, "\(firstIDs)")
+        XCTAssertEqual(firstIDs.count, 25, "people among the 49 conversations of two pages")
+        var calls = 0
+        let ids = try await listAll(["only": "people", "limit": 30], calls: &calls)
+        XCTAssertEqual(ids.count, 30)
+        XCTAssertEqual(Set(ids).count, 30)
+    }
+
+    /// A conversation that moved up between two page requests (new mail) comes again on the
+    /// next page: the call gives it once and still goes on to the end.
+    func testConversationSeenTwiceInOneCallIsGivenOnce() async throws {
+        var list = mixedResults(20, peopleEvery: 1)
+        let moved = list[3]
+        list.insert(
+            MailConversationSummary(
+                id: moved.id, topic: moved.topic, senders: moved.senders, recipients: moved.recipients, lastDelivery: moved.lastDelivery,
+                messageCount: 1, unreadCount: 0, hasAttachments: false, importance: .normal, preview: moved.preview, itemRefs: [],
+                categories: [], isFlagged: false, isProtected: false, instanceKey: "KEY-MOVED", parentFolderID: moved.parentFolderID
+            ),
+            at: 12
+        )
+        await provider.set(conversations: list, threads: [])
+        // Two pages hold the 21 rows: 0…11, then 11 (the anchor) to 20, with the repeat at 12.
+        await provider.setListPageSize(12)
+        let found = try object(await makeTools().call(name: "list_mail", arguments: ["limit": 50], client: nil))
+        let ids = try threadIDs(found)
+        XCTAssertEqual(ids.count, 20)
+        XCTAssertEqual(Set(ids).count, 20)
+        XCTAssertNil(found["next_cursor"])
     }
 
     /// A full `limit` in the middle of a page goes on right after the last conversation given,

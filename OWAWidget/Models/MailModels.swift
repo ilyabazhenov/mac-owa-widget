@@ -420,6 +420,21 @@ struct MailConversationPage: Sendable {
     let totalInView: Int?
     /// `nil` when the folder has nothing more.
     let nextCursor: MailListCursor?
+
+    /// The page without the conversation it was asked after: Exchange's `SeekToConditionPageView`
+    /// starts the page with the anchor itself, which the previous page already ended with.
+    func droppingAnchor(of cursor: MailListCursor) -> MailConversationPage {
+        guard let kept = MailListCursor.droppingAnchor(conversations, of: cursor, key: \.instanceKey) else { return self }
+        return MailConversationPage(conversations: kept, totalInView: totalInView, nextCursor: kept.isEmpty && nextCursor == cursor ? nil : nextCursor)
+    }
+}
+
+extension MailListCursor {
+    /// `rows` without a leading anchor of `cursor`; `nil` when there is none to drop.
+    static func droppingAnchor<Row>(_ rows: [Row], of cursor: MailListCursor, key: (Row) -> String?) -> [Row]? {
+        guard case .after(let anchor) = cursor, let first = rows.first, key(first) == anchor else { return nil }
+        return Array(rows.dropFirst())
+    }
 }
 
 /// One message in a folder list (`FindItem`), used for "mail in a period" in MCP.
@@ -492,6 +507,12 @@ struct MailItemPage: Sendable {
     let items: [MailListItem]
     let totalInView: Int?
     let nextCursor: MailListCursor?
+
+    /// The page without the message it was asked after (see `MailConversationPage.droppingAnchor`).
+    func droppingAnchor(of cursor: MailListCursor) -> MailItemPage {
+        guard let kept = MailListCursor.droppingAnchor(items, of: cursor, key: \.instanceKey) else { return self }
+        return MailItemPage(items: kept, totalInView: totalInView, nextCursor: kept.isEmpty && nextCursor == cursor ? nil : nextCursor)
+    }
 }
 
 enum MailListFilter: String, Sendable {

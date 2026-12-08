@@ -261,11 +261,11 @@ final class MailInboxPanelTests: XCTestCase {
         settings.save(to: defaults)
         let provider = FakeMailProvider(account: MailFixtures.account)
         await provider.setConversations((1...5).map { MailFixtures.conversation("c\($0)") })
-        await provider.setConversationPageSize(2)
+        await provider.setConversationPageSize(3)
         let backend = FakeMailBackend(provider: provider)
         let service = MailService(backend: backend, defaults: defaults)
         await service.refreshPanelList()
-        XCTAssertEqual(service.panelList.map(\.id), ["c1", "c2"])
+        XCTAssertEqual(service.panelList.map(\.id), ["c1", "c2", "c3"])
         await service.loadMorePanelList()
         await service.loadMorePanelList()
         XCTAssertEqual(service.panelList.map(\.id), ["c1", "c2", "c3", "c4", "c5"])
@@ -280,7 +280,7 @@ final class MailInboxPanelTests: XCTestCase {
         // More new mail than a page: the old rows no longer join on, so the list starts over.
         await provider.setConversations(["n1", "n2", "n3"].map { MailFixtures.conversation($0) } + (1...5).map { MailFixtures.conversation("c\($0)") })
         await service.refreshPanelList(minInterval: 0)
-        XCTAssertEqual(service.panelList.map(\.id), ["n1", "n2"])
+        XCTAssertEqual(service.panelList.map(\.id), ["n1", "n2", "n3"])
         XCTAssertNotNil(service.panelNextCursor)
     }
 

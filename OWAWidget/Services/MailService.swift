@@ -920,8 +920,9 @@ final class MailService: ObservableObject {
         filter: MailListFilter,
         byConversation: Bool
     ) async throws -> MailConversationPage {
-        if byConversation { return try await provider.mailConversations(in: folder, cursor: cursor, filter: filter) }
-        let page = try await provider.mailItems(in: folder, cursor: cursor, filter: filter, count: OWAMailPayloads.pageSize)
+        // A page after a cursor starts with the row it was asked after (`droppingAnchor`).
+        if byConversation { return try await provider.mailConversations(in: folder, cursor: cursor, filter: filter).droppingAnchor(of: cursor) }
+        let page = try await provider.mailItems(in: folder, cursor: cursor, filter: filter, count: OWAMailPayloads.pageSize).droppingAnchor(of: cursor)
         return MailConversationPage(conversations: page.items.map(\.asListRow), totalInView: page.totalInView, nextCursor: page.nextCursor)
     }
 

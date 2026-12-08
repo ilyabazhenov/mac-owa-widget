@@ -806,6 +806,7 @@ final class MCPMailTools {
         }
 
         var collected: [MailConversationSummary] = []
+        var collectedIDs: Set<String> = []
         var next: MailListCursor? = cursor
         var reachedSince = false
         var leftOnPage = false
@@ -820,7 +821,11 @@ final class MCPMailTools {
         pages: for _ in 0..<2 {
             guard let page = next, collected.count < limit, !reachedSince else { break }
             let filter: MailListFilter = unreadOnly ? .unread : .all
-            let loaded = try await request(account, context: "mcp.mail.list") { try await $0.mailConversations(in: folder, cursor: page, filter: filter) }
+            // Exchange starts a page after a cursor with the conversation it was asked after,
+            // already given (or left out) at the end of the previous page or call.
+            let loaded = try await request(account, context: "mcp.mail.list") {
+                try await $0.mailConversations(in: folder, cursor: page, filter: filter)
+            }.droppingAnchor(of: page)
             pagesRead += 1
             total = total ?? loaded.totalInView
             next = loaded.nextCursor
@@ -834,7 +839,14 @@ final class MCPMailTools {
                     break pages
                 }
                 lastLooked = conversation.instanceKey
-                if keep(conversation) { collected.append(conversation) } else { skipped += 1 }
+                // A conversation with new mail between the two requests moves up and may come again.
+                guard !collectedIDs.contains(conversation.id) else { continue }
+                if keep(conversation) {
+                    collected.append(conversation)
+                    collectedIDs.insert(conversation.id)
+                } else {
+                    skipped += 1
+                }
             }
         }
 

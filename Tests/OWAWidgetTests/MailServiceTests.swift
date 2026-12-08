@@ -20,7 +20,7 @@ actor FakeMailProvider: MailProvider {
     func setUnread(_ value: Int) { unread = value }
     func setFailure(_ error: Error?) { failure = error }
     func setConversations(_ value: [MailConversationSummary]) { conversations = value }
-    /// Pages of this size, the cursor being the offset; `nil` gives everything at once.
+    /// Pages of this size, as Exchange pages them (`seekPage`); `nil` gives everything at once.
     var conversationPageSize: Int?
     func setConversationPageSize(_ value: Int?) { conversationPageSize = value }
     func setThread(_ thread: MailThread) { threads[thread.id] = thread }
@@ -56,19 +56,27 @@ actor FakeMailProvider: MailProvider {
         var page = conversations
         var next: MailListCursor?
         if let size = conversationPageSize {
-            let start = if case .after(let key) = cursor { Int(key) ?? 0 } else { 0 }
-            page = Array(conversations.dropFirst(start).prefix(size))
-            if start + size < conversations.count { next = .after(instanceKey: String(start + size)) }
+            (page, next) = Self.seekPage(conversations, cursor: cursor, size: size, key: \.instanceKey)
         }
         if !conversationDelays.isEmpty { try await Task.sleep(nanoseconds: conversationDelays.removeFirst()) }
         return MailConversationPage(conversations: page, totalInView: conversations.count, nextCursor: next)
     }
 
+    /// A page of `size` rows as Exchange gives it: after a cursor (`SeekToConditionPageView`)
+    /// the page starts with the row it was asked after; the next cursor is the page's last row.
+    private static func seekPage<Row>(_ rows: [Row], cursor: MailListCursor, size: Int, key: (Row) -> String?) -> ([Row], MailListCursor?) {
+        var start = 0
+        if case .after(let anchor) = cursor, let index = rows.firstIndex(where: { key($0) == anchor }) { start = index }
+        let page = Array(rows[start..<min(start + size, rows.count)])
+        let more = start + page.count < rows.count
+        return (page, more ? page.last.flatMap(key).map { .after(instanceKey: $0) } : nil)
+    }
+
     var unreadItems: [MailListItem] = []
     func setUnreadItems(_ value: [MailListItem]) { unreadItems = value }
 
-    /// Pages of this size for `mailItems`, the cursor being the offset; `nil` always answers the
-    /// first `count` (what marking everything read relies on).
+    /// Pages of this size for `mailItems`, as Exchange pages them (`seekPage`); `nil` always
+    /// answers the first `count` (what marking everything read relies on).
     var itemPageSize: Int?
     func setItemPageSize(_ value: Int?) { itemPageSize = value }
     /// The cursors `mailItems` was asked with, in order.
@@ -78,9 +86,7 @@ actor FakeMailProvider: MailProvider {
         try record("items")
         itemCursors.append(cursor)
         if let size = itemPageSize {
-            let start = if case .after(let key) = cursor { Int(key) ?? 0 } else { 0 }
-            let page = Array(unreadItems.dropFirst(start).prefix(size))
-            let next: MailListCursor? = start + size < unreadItems.count ? .after(instanceKey: String(start + size)) : nil
+            let (page, next) = Self.seekPage(unreadItems, cursor: cursor, size: size, key: \.instanceKey)
             return MailItemPage(items: page, totalInView: unreadItems.count, nextCursor: next)
         }
         let page = Array(unreadItems.prefix(count))

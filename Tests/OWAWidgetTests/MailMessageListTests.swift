@@ -155,9 +155,30 @@ final class MailMessageListTests: XCTestCase {
         XCTAssertEqual(model.conversations.map(\.id), ["I1", "I2", "I3"])
         XCTAssertFalse(model.canLoadMore)
         let cursors = await provider.itemCursors
-        XCTAssertEqual(cursors, [.first, .after(instanceKey: "2")])
+        XCTAssertEqual(cursors, [.first, .after(instanceKey: "K-I2")])
         let calls = await provider.calls
         XCTAssertFalse(calls.contains { $0.hasPrefix("conversations") }, "the next page is messages too")
+    }
+
+    /// Exchange starts a page after a cursor with the row it was asked after: the service's page
+    /// leaves it out, for messages and for conversations, and an anchor alone ends the folder.
+    func testPageAfterACursorLeavesOutItsAnchor() async throws {
+        await provider.setUnreadItems([Self.item("I1", isRead: false), Self.item("I2", isRead: true), Self.item("I3", isRead: true)])
+        await provider.setItemPageSize(2)
+        await provider.setConversations(["CV1", "CV2", "CV3"].map { MailFixtures.conversation($0) })
+        await provider.setConversationPageSize(2)
+        let service = makeService(grouped: true)
+        let messages = try await service.conversations(in: .distinguished(.inbox), cursor: .after(instanceKey: "K-I2"), filter: .all, byConversation: false)
+        XCTAssertEqual(messages.conversations.map(\.id), ["I3"])
+        XCTAssertNil(messages.nextCursor)
+        let threads = try await service.conversations(in: .distinguished(.inbox), cursor: .after(instanceKey: "K-CV2"), filter: .all, byConversation: true)
+        XCTAssertEqual(threads.conversations.map(\.id), ["CV3"])
+        XCTAssertNil(threads.nextCursor)
+
+        await provider.setConversationPageSize(1)
+        let anchorOnly = try await service.conversations(in: .distinguished(.inbox), cursor: .after(instanceKey: "K-CV2"), filter: .all, byConversation: true)
+        XCTAssertEqual(anchorOnly.conversations.map(\.id), [])
+        XCTAssertNil(anchorOnly.nextCursor, "a page of the anchor alone does not ask after it again")
     }
 
     func testPanelPagesMessagesWithTheItemCursor() async throws {
@@ -171,15 +192,15 @@ final class MailMessageListTests: XCTestCase {
         XCTAssertEqual(service.panelList.map(\.id), ["I1", "I2", "I3"])
         XCTAssertNil(service.panelNextCursor)
         let cursors = await provider.itemCursors
-        XCTAssertEqual(cursors, [.first, .after(instanceKey: "2")])
+        XCTAssertEqual(cursors, [.first, .after(instanceKey: "K-I2")])
     }
 
     func testPanelDropsAConversationPageThatLandsAfterTheSwitch() async throws {
-        await provider.setConversations([MailFixtures.conversation("CV1"), MailFixtures.conversation("CV2")])
-        await provider.setConversationPageSize(1)
+        await provider.setConversations(["CV1", "CV2", "CV3"].map { MailFixtures.conversation($0) })
+        await provider.setConversationPageSize(2)
         let service = makeService(grouped: true)
         await service.refreshPanelList(minInterval: 0)
-        XCTAssertEqual(service.panelList.map(\.id), ["CV1"])
+        XCTAssertEqual(service.panelList.map(\.id), ["CV1", "CV2"])
 
         // The next conversation page is on its way when grouping goes off.
         await provider.setConversationDelays([300_000_000])
@@ -192,12 +213,12 @@ final class MailMessageListTests: XCTestCase {
     }
 
     func testWindowDropsAConversationPageThatLandsAfterTheSwitch() async throws {
-        await provider.setConversations([MailFixtures.conversation("CV1"), MailFixtures.conversation("CV2")])
-        await provider.setConversationPageSize(1)
+        await provider.setConversations(["CV1", "CV2", "CV3"].map { MailFixtures.conversation($0) })
+        await provider.setConversationPageSize(2)
         let service = makeService(grouped: true)
         let model = MailWindowModel(service: service, defaults: defaults)
         await model.reloadList()
-        XCTAssertEqual(model.conversations.map(\.id), ["CV1"])
+        XCTAssertEqual(model.conversations.map(\.id), ["CV1", "CV2"])
 
         await provider.setConversationDelays([300_000_000])
         let more = Task { await model.loadMore() }
