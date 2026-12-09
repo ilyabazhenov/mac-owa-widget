@@ -597,6 +597,154 @@ enum OWAMailPayloads {
         return "<t:ItemId Id=\"" + OWACreateCalendarEventPayload.escapeXML(ref.id) + "\"" + changeKey + "/>"
     }
 
+    // MARK: - Sending (OWA JSON)
+    //
+    // The same operations through `service.svc`, for a server that publishes OWA without EWS
+    // (`OWAClient.preferringEWS`). OWA's JSON is the EWS schema with `__type` names, so each
+    // body mirrors its SOAP twin above. `CreateItem` of a new message is what OWA itself sent
+    // in a HAR of 2026-12-09 (`CreateMessageForComposeSend`); the rest follows the schema.
+
+    static let sendingVersion = "V2015_10_15"
+
+    private static func recipientsJSON(_ addresses: [String]) -> [[String: Any]] {
+        addresses.map { ["EmailAddress": $0, "RoutingType": "SMTP", "MailboxType": "Mailbox"] }
+    }
+
+    private static func htmlBody(_ html: String) -> [String: Any] {
+        ["__type": "BodyContentType:#Exchange", "BodyType": "HTML", "Value": html]
+    }
+
+    /// `CreateItem` for a new message, a reply, a reply-all or a forward, as `createMessageSOAP`.
+    /// Sent mail goes to Sent Items and a saved one to Drafts by default, as in OWA's own request.
+    static func createMessageJSON(_ outgoing: MailOutgoing, timeZoneID: String) -> [String: Any] {
+        let html = outgoingBodyHTML(outgoing.body, inlineImages: outgoing.inlineImages)
+        let subject = outgoing.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        var item: [String: Any]
+        if outgoing.kind == .new || outgoing.reference == nil {
+            item = [
+                "__type": "Message:#Exchange",
+                "Body": htmlBody(html),
+                "Importance": "Normal",
+                "Sensitivity": "Normal",
+                "IsDeliveryReceiptRequested": false,
+                "IsReadReceiptRequested": false,
+            ]
+        } else {
+            let type: String = switch outgoing.kind {
+            case .reply: "ReplyToItem"
+            case .replyAll: "ReplyAllToItem"
+            case .forward, .new: "ForwardItem"
+            }
+            item = [
+                "__type": "\(type):#Exchange",
+                "ReferenceItemId": itemID(outgoing.reference!),
+                "NewBodyContent": htmlBody(html),
+            ]
+        }
+        // An empty subject keeps the server's RE:/FW:, no recipients keep a reply's own.
+        if !subject.isEmpty { item["Subject"] = subject }
+        if !outgoing.to.isEmpty { item["ToRecipients"] = recipientsJSON(outgoing.to) }
+        if !outgoing.cc.isEmpty { item["CcRecipients"] = recipientsJSON(outgoing.cc) }
+
+        var body: [String: Any] = [
+            "__type": "CreateItemRequest:#Exchange",
+            "Items": [item],
+            "ClientSupportsIrm": true,
+            "OutboundCharset": "AlwaysUTF8",
+            "PromoteEmojiContentToInlineAttachmentsCount": 0,
+            "UnpromotedInlineImageCount": 0,
+            "MessageDisposition": outgoing.send ? "SendAndSaveCopy" : "SaveOnly",
+        ]
+        if item["__type"] as? String == "Message:#Exchange" { body["ComposeOperation"] = "newMail" }
+        return [
+            "__type": "CreateItemJsonRequest:#Exchange",
+            "Header": header(version: sendingVersion, timeZoneID: timeZoneID),
+            "Body": body,
+        ]
+    }
+
+    /// Pictures pasted into the text, attached to a saved draft, as `createInlineAttachmentsSOAP`.
+    static func createInlineAttachmentsJSON(parent ref: MailItemRef, images: [MailInlineImage], timeZoneID: String) -> [String: Any] {
+        [
+            "__type": "CreateAttachmentJsonRequest:#Exchange",
+            "Header": header(version: sendingVersion, timeZoneID: timeZoneID),
+            "Body": [
+                "__type": "CreateAttachmentRequest:#Exchange",
+                "ParentItemId": itemID(ref),
+                "Attachments": images.map { image in [
+                    "__type": "FileAttachment:#Exchange",
+                    "Name": image.name,
+                    "ContentType": image.contentType,
+                    "ContentId": image.contentID,
+                    "IsInline": true,
+                    "Content": image.data.base64EncodedString(),
+                ] as [String: Any] },
+            ] as [String: Any],
+        ]
+    }
+
+    /// `ComposeOperation` as OWA names it when it sends a draft.
+    static func composeOperation(_ kind: MailOutgoing.Kind) -> String {
+        switch kind {
+        case .new: "newMail"
+        case .reply: "reply"
+        case .replyAll: "replyAll"
+        case .forward: "forward"
+        }
+    }
+
+    /// Sends a draft as it is on the server, a copy to Sent Items, as OWA sends one
+    /// (`UpdateMessageForComposeSend`, HARs of a reply-all and a forward on 2026-12-09):
+    /// `UpdateItem` with `SendAndSaveCopy` and what the draft was written as. OWA rewrites every
+    /// field there; an update needs only one change, and this one sets what the app never asks
+    /// for anyway: no read receipt.
+    static func sendDraftJSON(_ ref: MailItemRef, kind: MailOutgoing.Kind?, timeZoneID: String) -> [String: Any] {
+        var body: [String: Any] = [
+            "__type": "UpdateItemRequest:#Exchange",
+            "ItemChanges": [[
+                "__type": "ItemChange:#Exchange",
+                "Updates": [[
+                    "__type": "SetItemField:#Exchange",
+                    "Path": propertyURI("IsReadReceiptRequested"),
+                    "Item": ["__type": "Message:#Exchange", "IsReadReceiptRequested": false],
+                ]],
+                "ItemId": itemID(ref),
+            ] as [String: Any]],
+            "ConflictResolution": "AlwaysOverwrite",
+            "ClientSupportsIrm": true,
+            "SendCalendarInvitationsOrCancellations": "SendToNone",
+            "MessageDisposition": "SendAndSaveCopy",
+            "SuppressReadReceipts": false,
+            "OutboundCharset": "AlwaysUTF8",
+            "PromoteEmojiContentToInlineAttachmentsCount": 0,
+            "UnpromotedInlineImageCount": 0,
+            "PromoteInlineAttachments": false,
+            "SendOnNotFoundError": true,
+        ]
+        if let kind { body["ComposeOperation"] = composeOperation(kind) }
+        return [
+            "__type": "UpdateItemJsonRequest:#Exchange",
+            "Header": header(version: "Exchange2015", timeZoneID: timeZoneID),
+            "Body": body,
+        ]
+    }
+
+    /// Removes a draft this app created for review and the user did not send.
+    static func deleteDraftJSON(_ ref: MailItemRef, timeZoneID: String) -> [String: Any] {
+        [
+            "__type": "DeleteItemJsonRequest:#Exchange",
+            "Header": header(version: sendingVersion, timeZoneID: timeZoneID),
+            "Body": [
+                "__type": "DeleteItemRequest:#Exchange",
+                "ItemIds": [itemID(ref)],
+                "DeleteType": "HardDelete",
+                "SendMeetingCancellations": "SendToNone",
+                "AffectedTaskOccurrences": "AllOccurrences",
+                "SuppressReadReceipts": true,
+            ] as [String: Any],
+        ]
+    }
+
     private static func soapEnvelope(_ body: String) -> String {
         """
         <?xml version="1.0" encoding="utf-8"?>

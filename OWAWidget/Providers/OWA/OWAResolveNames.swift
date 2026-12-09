@@ -1,6 +1,6 @@
 import Foundation
 
-/// EWS `ResolveNames` with the full contact from the address book: title, department, office,
+/// `ResolveNames` (OWA JSON first, EWS SOAP after any failure) with the full contact from the address book: title, department, office,
 /// city and the manager. Shape checked on Exchange 2019 (2026-11-21).
 enum OWAResolveNamesPayload {
     /// `ContactDataShape="AllProperties"` (Exchange2010_SP2+) is what brings `ManagerMailbox` and
@@ -23,6 +23,21 @@ enum OWAResolveNamesPayload {
         """
     }
 
+    /// The same through OWA JSON: the EWS attributes become fields.
+    static func json(email: String, timeZoneID: String) -> [String: Any] {
+        [
+            "__type": "ResolveNamesJsonRequest:#Exchange",
+            "Header": OWAMailPayloads.header(version: "Exchange2013", timeZoneID: timeZoneID),
+            "Body": [
+                "__type": "ResolveNamesRequest:#Exchange",
+                "UnresolvedEntry": email,
+                "ReturnFullContactData": true,
+                "SearchScope": "ActiveDirectory",
+                "ContactDataShape": "AllProperties",
+            ] as [String: Any],
+        ]
+    }
+
     /// Answers, not failures: nobody by that address, or several candidates.
     static let acceptedCodes: Set<String> = ["ErrorNameResolutionNoResults", "ErrorNameResolutionMultipleResults"]
 }
@@ -35,6 +50,79 @@ enum OWAResolveNamesParser {
         return resolutions(fromXML: xml)
             .first { $0.email.lowercased() == wanted || $0.aliases.contains(wanted) }?
             .profile
+    }
+
+    /// `profile(fromXML:email:)` from OWA JSON. `nil` for nobody; `invalidResponse` when the
+    /// answer has no resolutions at all and is no "nobody" either, a shape this parser does not
+    /// know.
+    static func profile(fromJSON json: Any, email: String) throws -> PersonProfile? {
+        let code = OWAMailParsers.errorCode(in: json)
+        if code == "ErrorNameResolutionNoResults" { return nil }
+        guard let set = resolutionSet(in: json) else { throw OWAError.invalidResponse }
+        let wanted = email.lowercased()
+        return resolutions(fromJSONSet: set)
+            .first { $0.email.lowercased() == wanted || $0.aliases.contains(wanted) }?
+            .profile
+    }
+
+    private static func resolutionSet(in value: Any) -> [String: Any]? {
+        if let object = value as? [String: Any] {
+            if let set = object["ResolutionSet"] as? [String: Any] { return set }
+            for child in object.values { if let found = resolutionSet(in: child) { return found } }
+        } else if let array = value as? [Any] {
+            for child in array { if let found = resolutionSet(in: child) { return found } }
+        }
+        return nil
+    }
+
+    static func resolutions(fromJSONSet set: [String: Any]) -> [Resolution] {
+        func text(_ value: Any?) -> String? {
+            guard let string = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !string.isEmpty else { return nil }
+            return string
+        }
+        // A dictionary of EWS (addresses, emails) as JSON: an array of entries with `Key`, or
+        // an object by key.
+        func entries(_ value: Any?) -> [(key: String?, value: [String: Any])] {
+            if let array = value as? [[String: Any]] { return array.map { ($0["Key"] as? String, $0) } }
+            if let object = value as? [String: Any] {
+                return object.compactMap { key, entry in (entry as? [String: Any]).map { (key, $0) } }
+            }
+            return []
+        }
+        let list = set["Resolutions"] as? [[String: Any]] ?? set["Resolution"] as? [[String: Any]] ?? []
+        return list.compactMap { resolution -> Resolution? in
+            let mailbox = resolution["Mailbox"] as? [String: Any] ?? [:]
+            let contact = resolution["Contact"] as? [String: Any] ?? [:]
+            guard let email = text(mailbox["EmailAddress"]) else { return nil }
+            var aliases = Set<String>()
+            for case let value as String in (contact["EmailAddresses"] as? [Any] ?? []).compactMap({ ($0 as? [String: Any])?["Value"] ?? $0 }) {
+                let lower = value.lowercased()
+                aliases.insert(lower.hasPrefix("smtp:") ? String(lower.dropFirst(5)) : lower)
+            }
+            let city = entries(contact["PhysicalAddresses"]).first { $0.key == "Business" }.flatMap { text($0.value["City"]) }
+            let managerBox = (contact["ManagerMailbox"] as? [String: Any]).map { $0["Mailbox"] as? [String: Any] ?? $0 }
+            let manager = managerBox.flatMap { box -> OrgPerson? in
+                guard let address = text(box["EmailAddress"]) else { return nil }
+                return OrgPerson(name: text(box["Name"]) ?? address, email: address, title: nil)
+            }
+            let reports = contact["DirectReports"]
+            let directReports = (reports as? [Any])?.count
+                ?? ((reports as? [String: Any])?["Mailbox"] as? [Any])?.count
+                ?? 0
+            let profile = PersonProfile(
+                name: text(contact["DisplayName"]) ?? text(mailbox["Name"]) ?? email,
+                email: email,
+                isDistributionList: text(mailbox["MailboxType"]).map { $0.hasSuffix("DL") } ?? false,
+                title: text(contact["JobTitle"]),
+                department: text(contact["Department"]),
+                office: text(contact["OfficeLocation"]),
+                city: city,
+                company: text(contact["CompanyName"]),
+                manager: manager,
+                directReportsCount: directReports
+            )
+            return Resolution(profile: profile, aliases: aliases)
+        }
     }
 
     struct Resolution {

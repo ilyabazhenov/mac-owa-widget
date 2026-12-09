@@ -271,6 +271,81 @@ enum OWACreateCalendarEventPayload {
             .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
+    /// `CreateItem` for a meeting through OWA JSON, as OWA's calendar sends it
+    /// (`CreateCalendarEvent`, HAR of Exchange 2019 on 2026-12-09): wall times in the zone the
+    /// header names, `EnhancedLocation`, a fresh `ClientSeriesId`. That capture had no attendees;
+    /// with them, invitations go out by `SendMeetingInvitations` as on EWS.
+    static func createItemJSON(
+        title: String,
+        agenda: RichText,
+        location: String,
+        start: Date,
+        end: Date,
+        requiredAttendees: [ResolvedAttendee],
+        optionalAttendees: [ResolvedAttendee] = [],
+        timeZone: OWAServerTimeZone,
+        clientSeriesID: String = UUID().uuidString.lowercased()
+    ) -> [String: Any] {
+        let wall = DateFormatter()
+        wall.locale = Locale(identifier: "en_US_POSIX")
+        wall.timeZone = timeZone.zone
+        wall.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS"
+
+        func attendees(_ list: [ResolvedAttendee]) -> [[String: Any]] {
+            list.map { attendee in
+                ["Mailbox": [
+                    "Name": attendee.displayName,
+                    "EmailAddress": attendee.email,
+                    "RoutingType": "SMTP",
+                    "MailboxType": "Mailbox",
+                ]]
+            }
+        }
+
+        var item: [String: Any] = [
+            "__type": "CalendarItem:#Exchange",
+            "ClientSeriesId": clientSeriesID,
+            "Subject": title,
+            "Body": [
+                "__type": "BodyContentType:#Exchange",
+                "BodyType": "HTML",
+                "Value": agenda.isBlank ? "" : calendarBodyHTML(agenda),
+            ] as [String: Any],
+            "Sensitivity": "Normal",
+            "ReminderIsSet": true,
+            "ReminderMinutesBeforeStart": 15,
+            "IsResponseRequested": true,
+            "DoNotForwardMeeting": false,
+            "IsAllDayEvent": false,
+            "Start": wall.string(from: start),
+            "End": wall.string(from: end),
+            "FreeBusyType": "Busy",
+            "Location": [
+                "__type": "EnhancedLocation:#Exchange",
+                "Annotation": "",
+                "DisplayName": location.trimmingCharacters(in: .whitespacesAndNewlines),
+                "PostalAddress": ["__type": "PersonaPostalAddress:#Exchange", "Type": "Business", "LocationSource": "None"],
+            ] as [String: Any],
+        ]
+        if !requiredAttendees.isEmpty { item["RequiredAttendees"] = attendees(requiredAttendees) }
+        if !optionalAttendees.isEmpty { item["OptionalAttendees"] = attendees(optionalAttendees) }
+
+        return [
+            "__type": "CreateItemJsonRequest:#Exchange",
+            "Header": OWAMailPayloads.header(version: "V2017_08_18", timeZoneID: timeZone.windowsID),
+            "Body": [
+                "__type": "CreateItemRequest:#Exchange",
+                "Items": [item],
+                "ClientSupportsIrm": true,
+                "SavedItemFolderId": [
+                    "__type": "TargetFolderId:#Exchange",
+                    "BaseFolderId": ["__type": "DistinguishedFolderId:#Exchange", "Id": "calendar"],
+                ],
+                "SendMeetingInvitations": requiredAttendees.isEmpty && optionalAttendees.isEmpty ? "SendToNone" : "SendToAllAndSaveCopy",
+            ] as [String: Any],
+        ]
+    }
+
     /// Собирает SOAP-envelope для EWS `CreateItem` (приглашение на встречу).
     ///
     /// Чистая функция — без сети и без actor-зависимостей, чтобы покрывать
@@ -654,6 +729,47 @@ enum OWAMeetingRemovalPayload {
         switch mode {
         case .cancelForAttendees, .decline: "CreateItem"
         case .deleteSilently: "DeleteItem"
+        }
+    }
+
+    /// The same through OWA JSON (`OWAClient.removeMeeting`), with the action to post. A decline
+    /// is OWA's own `RespondToCalendarEvent` (`OWARespondToCalendarEventPayload`) and is not here.
+    static func json(itemId: String, changeKey: String?, mode: MeetingRemovalMode, message: String, timeZoneID: String) -> (action: String, payload: [String: Any])? {
+        var id: [String: Any] = ["__type": "ItemId:#Exchange", "Id": itemId]
+        if let changeKey { id["ChangeKey"] = changeKey }
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let header = OWAMailPayloads.header(version: OWAMailPayloads.sendingVersion, timeZoneID: timeZoneID)
+        switch mode {
+        case .cancelForAttendees:
+            var cancel: [String: Any] = ["__type": "CancelCalendarItem:#Exchange", "ReferenceItemId": id]
+            if !text.isEmpty {
+                cancel["NewBodyContent"] = ["__type": "BodyContentType:#Exchange", "BodyType": "Text", "Value": text]
+            }
+            return ("CreateItem", [
+                "__type": "CreateItemJsonRequest:#Exchange",
+                "Header": header,
+                "Body": [
+                    "__type": "CreateItemRequest:#Exchange",
+                    "Items": [cancel],
+                    "MessageDisposition": "SendAndSaveCopy",
+                    "ClientSupportsIrm": true,
+                ] as [String: Any],
+            ])
+        case .deleteSilently:
+            return ("DeleteItem", [
+                "__type": "DeleteItemJsonRequest:#Exchange",
+                "Header": header,
+                "Body": [
+                    "__type": "DeleteItemRequest:#Exchange",
+                    "ItemIds": [id],
+                    "DeleteType": "MoveToDeletedItems",
+                    "SendMeetingCancellations": "SendToNone",
+                    "AffectedTaskOccurrences": "AllOccurrences",
+                    "SuppressReadReceipts": true,
+                ] as [String: Any],
+            ])
+        case .decline:
+            return nil
         }
     }
 

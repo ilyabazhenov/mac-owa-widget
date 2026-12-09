@@ -54,7 +54,12 @@ extension OWAClient {
 
     /// One `service.svc` call with the JSON body in the POST body (as `FindPeople` and
     /// `GetCalendarEvent` already do), re-authenticating once on a stale session.
-    func mailServiceCall(action: String, payload: [String: Any], attempt: Int = 0) async throws -> Data {
+    ///
+    /// - Parameter mayRepeat: whether a request dropped by the connection may be sent again, as
+    ///   in `ewsCall`: `false` for anything that sends mail.
+    func mailServiceCall(
+        action: String, payload: [String: Any], mayRepeat: Bool = true, uncertainAsMail: Bool = true, attempt: Int = 0
+    ) async throws -> Data {
         let canary = try await ensureCanary()
         try Task.checkCancellation()
 
@@ -69,9 +74,11 @@ extension OWAClient {
         ]
         guard let serviceURL = components.url else { throw OWAError.invalidURL("/owa/service.svc") }
 
-        var request = URLRequest(url: serviceURL, timeoutInterval: 30)
+        let body = Data(Self.serializeJSONTypeFirst(payload).utf8)
+        // Pictures make a request megabytes long: time to upload them at a slow ~50 KB/s.
+        var request = URLRequest(url: serviceURL, timeoutInterval: max(30, Double(body.count) / 50_000))
         request.httpMethod = "POST"
-        request.httpBody = Data(Self.serializeJSONTypeFirst(payload).utf8)
+        request.httpBody = body
         request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         request.setValue(canary, forHTTPHeaderField: "X-OWA-CANARY")
@@ -87,7 +94,14 @@ extension OWAClient {
         addCommonHeaders(&request)
 
         let started = Date()
-        let (data, response) = try await sessionDataAllowingStaleReconnect(for: request)
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = mayRepeat ? try await sessionDataAllowingStaleReconnect(for: request) : try await fetchData(request)
+        } catch let urlErr as URLError where !mayRepeat && Self.mayHaveReachedServer(urlErr) {
+            DiagnosticLog.event("OWA \(action) URLError \(urlErr.code.rawValue): outcome unknown, not repeated")
+            if uncertainAsMail { throw MailError.sendUncertain }
+            throw urlErr
+        }
         guard let http = response as? HTTPURLResponse else { throw OWAError.invalidResponse }
         let durationMS = Int(Date().timeIntervalSince(started) * 1000)
         log.info("OWA mail request action=\(action, privacy: .public) status=\(http.statusCode, privacy: .public) bytes=\(data.count, privacy: .public) durationMs=\(durationMS, privacy: .public)")
@@ -101,7 +115,9 @@ extension OWAClient {
             canaryToken = nil
             guard attempt < 1 else { throw OWAError.httpError(http.statusCode, "\(action) auth retry exhausted") }
             try await authenticate()
-            return try await mailServiceCall(action: action, payload: payload, attempt: attempt + 1)
+            return try await mailServiceCall(
+                action: action, payload: payload, mayRepeat: mayRepeat, uncertainAsMail: uncertainAsMail, attempt: attempt + 1
+            )
         }
         guard (200..<300).contains(http.statusCode) else {
             let message = String(data: data.prefix(300), encoding: .utf8) ?? ""
@@ -378,7 +394,7 @@ extension OWAClient {
         )
     }
 
-    // MARK: - Sending (EWS)
+    // MARK: - Sending (OWA JSON, EWS when the server refuses it)
 
     /// `CreateItem` through EWS. Used for drafts: sending goes draft → review → `mailSendDraft`.
     /// A save that is dropped and repeated at worst leaves a second draft, never a second email;
@@ -403,13 +419,24 @@ extension OWAClient {
     private func createMessage(_ outgoing: MailOutgoing) async throws -> MailItemRef? {
         var draft = outgoing
         if !outgoing.inlineImages.isEmpty { draft.send = false }
-        let body = try await ewsCall(
-            action: "CreateItem",
-            soap: OWAMailPayloads.createMessageSOAP(draft),
-            mayRepeat: !draft.send,
-            note: "kind=\(outgoing.kind.rawValue) send=\(draft.send) to=\(outgoing.to.count) cc=\(outgoing.cc.count) images=\(outgoing.inlineImages.count)"
-        )
-        let created = OWAMailParsers.createdItemRef(fromSOAP: body)
+        let created = try await preferringOWA("Mail CreateItem") {
+            let json = try await mailSendingCall(
+                action: "CreateItem",
+                payload: OWAMailPayloads.createMessageJSON(draft, timeZoneID: windowsTimezoneID()),
+                mayRepeat: !draft.send,
+                note: "kind=\(outgoing.kind.rawValue) send=\(draft.send) to=\(outgoing.to.count) cc=\(outgoing.cc.count) images=\(outgoing.inlineImages.count)"
+            )
+            return OWAMailParsers.createdItemRef(fromJSON: json)
+        } ews: {
+            let body = try await ewsCall(
+                action: "CreateItem",
+                soap: OWAMailPayloads.createMessageSOAP(draft),
+                mayRepeat: !draft.send,
+                note: "kind=\(outgoing.kind.rawValue) send=\(draft.send) to=\(outgoing.to.count) cc=\(outgoing.cc.count) images=\(outgoing.inlineImages.count)"
+            )
+            return OWAMailParsers.createdItemRef(fromSOAP: body)
+        }
+        if !draft.send, let created { draftKinds[created.id] = outgoing.kind }
         guard !outgoing.inlineImages.isEmpty else { return created }
         guard let created else { throw MailError.serverError("no draft id") }
         let ref: MailItemRef
@@ -429,14 +456,27 @@ extension OWAClient {
 
     /// Repeating it is harmless at worst (a picture attached twice to an unsent draft).
     private func attachInlineImages(_ images: [MailInlineImage], to draft: MailItemRef) async throws -> MailItemRef {
-        let body = try await ewsCall(
-            action: "CreateAttachment",
-            // No change key: a repeat after a lost answer would be refused as stale.
-            soap: OWAMailPayloads.createInlineAttachmentsSOAP(parent: MailItemRef(id: draft.id, changeKey: nil), images: images),
-            mayRepeat: true,
-            note: "count=\(images.count) bytes=\(images.reduce(0) { $0 + $1.data.count })"
-        )
-        guard let updated = OWAMailParsers.attachmentRootItemRef(fromSOAP: body) else {
+        // No change key: a repeat after a lost answer would be refused as stale.
+        let parent = MailItemRef(id: draft.id, changeKey: nil)
+        let note = "count=\(images.count) bytes=\(images.reduce(0) { $0 + $1.data.count })"
+        let updated = try await preferringOWA("Mail CreateAttachment") {
+            let json = try await mailSendingCall(
+                action: "CreateAttachment",
+                payload: OWAMailPayloads.createInlineAttachmentsJSON(parent: parent, images: images, timeZoneID: windowsTimezoneID()),
+                mayRepeat: true,
+                note: note
+            )
+            return OWAMailParsers.attachmentRootItemRef(fromJSON: json)
+        } ews: {
+            let body = try await ewsCall(
+                action: "CreateAttachment",
+                soap: OWAMailPayloads.createInlineAttachmentsSOAP(parent: parent, images: images),
+                mayRepeat: true,
+                note: note
+            )
+            return OWAMailParsers.attachmentRootItemRef(fromSOAP: body)
+        }
+        guard let updated else {
             // Without the new change key `SendItem` would be refused as stale.
             return try await mailMessage(MailItemRef(id: draft.id, changeKey: nil)).ref
         }
@@ -454,11 +494,52 @@ extension OWAClient {
     /// Sends a reviewed draft. Never repeated after a broken connection: Exchange may already
     /// have sent it, so that is reported as uncertain instead of risking a second copy.
     func mailSendDraft(_ ref: MailItemRef) async throws {
-        _ = try await ewsCall(action: "SendItem", soap: OWAMailPayloads.sendItemSOAP(ref), mayRepeat: false, note: "")
+        try await preferringOWA("Mail SendItem") {
+            _ = try await mailSendingCall(
+                action: "UpdateItem",
+                payload: OWAMailPayloads.sendDraftJSON(ref, kind: draftKinds[ref.id], timeZoneID: windowsTimezoneID()),
+                mayRepeat: false,
+                note: "send draft"
+            )
+            draftKinds[ref.id] = nil
+        } ews: {
+            _ = try await ewsCall(action: "SendItem", soap: OWAMailPayloads.sendItemSOAP(ref), mayRepeat: false, note: "")
+        }
     }
 
     func mailDeleteDraft(_ ref: MailItemRef) async throws {
-        _ = try await ewsCall(action: "DeleteItem", soap: OWAMailPayloads.deleteItemSOAP(ref), mayRepeat: true, note: "")
+        draftKinds[ref.id] = nil
+        try await preferringOWA("Mail DeleteItem") {
+            _ = try await mailSendingCall(
+                action: "DeleteItem", payload: OWAMailPayloads.deleteDraftJSON(ref, timeZoneID: windowsTimezoneID()), mayRepeat: true, note: "draft"
+            )
+        } ews: {
+            _ = try await ewsCall(action: "DeleteItem", soap: OWAMailPayloads.deleteItemSOAP(ref), mayRepeat: true, note: "")
+        }
+    }
+
+    /// One request that changes something through OWA JSON, answering like `ewsCall`: an error
+    /// Exchange reports is `OWAError.ewsError(code)`, so callers treat both paths alike
+    /// (`ErrorStaleObject` above, `MCPToolError`), and codes in `acceptedCodes` are answers.
+    ///
+    /// - Parameter mayRepeat: as in `mailServiceCall`. A request that is not repeated and may have
+    ///   reached the server fails as `MailError.sendUncertain` for mail, as the `URLError` itself
+    ///   for anything else (`area`).
+    func owaChangeCall(
+        action: String, payload: [String: Any], mayRepeat: Bool, note: String, area: String = "Mail",
+        acceptedCodes: Set<String> = []
+    ) async throws -> Any {
+        log.info("OWA \(area, privacy: .public) \(action, privacy: .public) \(note, privacy: .public)")
+        let data = try await mailServiceCall(action: action, payload: payload, mayRepeat: mayRepeat, uncertainAsMail: area == "Mail")
+        guard let json = try? JSONSerialization.jsonObject(with: data) else { throw OWAError.invalidResponse }
+        let code = OWAMailParsers.errorCode(in: json)
+        DiagnosticLog.event("\(area) \(action) via OWA code=\(code ?? "NoError")")
+        if let code, !acceptedCodes.contains(code) { throw OWAError.ewsError(code) }
+        return json
+    }
+
+    private func mailSendingCall(action: String, payload: [String: Any], mayRepeat: Bool, note: String) async throws -> Any {
+        try await owaChangeCall(action: action, payload: payload, mayRepeat: mayRepeat, note: note)
     }
 
     /// One EWS SOAP call on the shared NTLM session.

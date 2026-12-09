@@ -228,4 +228,247 @@ final class OWAMailPayloadsTests: XCTestCase {
         XCTAssertTrue(soap.contains("<t:Message><t:Subject>Plan &lt;v2&gt;</t:Subject>"))
         XCTAssertTrue(soap.contains("<t:CcRecipients><t:Mailbox><t:EmailAddress>b@example.com</t:EmailAddress></t:Mailbox></t:CcRecipients>"))
     }
+
+    // MARK: - OWA JSON sending (EWS not published)
+
+    func testNewMessageJSONMatchesOWAsOwnSend() throws {
+        let payload = OWAMailPayloads.createMessageJSON(MailOutgoing(
+            kind: .new, reference: nil, to: ["a@example.com"], cc: ["b@example.com"], subject: " Plan <v2> ", body: "x"
+        ), timeZoneID: zone)
+        XCTAssertEqual(payload["__type"] as? String, "CreateItemJsonRequest:#Exchange")
+        let body = try body(payload)
+        XCTAssertEqual(body["MessageDisposition"] as? String, "SendAndSaveCopy")
+        XCTAssertEqual(body["ComposeOperation"] as? String, "newMail")
+        let item = try XCTUnwrap((body["Items"] as? [[String: Any]])?.first)
+        XCTAssertEqual(item["__type"] as? String, "Message:#Exchange")
+        XCTAssertEqual(item["Subject"] as? String, "Plan <v2>", "JSON needs no escaping")
+        XCTAssertEqual((item["ToRecipients"] as? [[String: Any]])?.first?["EmailAddress"] as? String, "a@example.com")
+        XCTAssertEqual((item["CcRecipients"] as? [[String: Any]])?.first?["RoutingType"] as? String, "SMTP")
+        let html = try XCTUnwrap((item["Body"] as? [String: Any])?["Value"] as? String)
+        XCTAssertTrue(html.contains("<div>x</div>"))
+    }
+
+    func testDraftJSONIsSavedNotSent() throws {
+        let body = try body(OWAMailPayloads.createMessageJSON(MailOutgoing(
+            kind: .new, reference: nil, to: [], cc: [], subject: "", body: "x", send: false
+        ), timeZoneID: zone))
+        XCTAssertEqual(body["MessageDisposition"] as? String, "SaveOnly")
+        let item = try XCTUnwrap((body["Items"] as? [[String: Any]])?.first)
+        XCTAssertNil(item["Subject"])
+        XCTAssertNil(item["ToRecipients"])
+    }
+
+    func testReplyAllJSONReferencesOriginal() throws {
+        let body = try body(OWAMailPayloads.createMessageJSON(MailOutgoing(
+            kind: .replyAll, reference: MailItemRef(id: "ID1", changeKey: "CK2"), to: [], cc: [], subject: "", body: "Hi <team>"
+        ), timeZoneID: zone))
+        XCTAssertNil(body["ComposeOperation"])
+        let item = try XCTUnwrap((body["Items"] as? [[String: Any]])?.first)
+        XCTAssertEqual(item["__type"] as? String, "ReplyAllToItem:#Exchange")
+        XCTAssertEqual((item["ReferenceItemId"] as? [String: Any])?["Id"] as? String, "ID1")
+        XCTAssertEqual((item["ReferenceItemId"] as? [String: Any])?["ChangeKey"] as? String, "CK2")
+        XCTAssertNil(item["Subject"], "an empty subject keeps the server's RE:")
+        XCTAssertNil(item["ToRecipients"], "no recipients keep the reply's own")
+        let html = try XCTUnwrap((item["NewBodyContent"] as? [String: Any])?["Value"] as? String)
+        XCTAssertTrue(html.contains("<div>Hi &lt;team&gt;</div>"))
+    }
+
+    func testSendDraftJSONSendsTheReviewedVersion() throws {
+        let body = try body(OWAMailPayloads.sendDraftJSON(MailItemRef(id: "D1", changeKey: "CK"), kind: .forward, timeZoneID: zone))
+        XCTAssertEqual(body["__type"] as? String, "UpdateItemRequest:#Exchange")
+        XCTAssertEqual(body["MessageDisposition"] as? String, "SendAndSaveCopy")
+        XCTAssertEqual(body["ConflictResolution"] as? String, "AlwaysOverwrite")
+        XCTAssertEqual(body["ComposeOperation"] as? String, "forward", "as OWA sent a forward (HAR 2026-12-09)")
+        let unknown = try self.body(OWAMailPayloads.sendDraftJSON(MailItemRef(id: "D1", changeKey: nil), kind: nil, timeZoneID: zone))
+        XCTAssertNil(unknown["ComposeOperation"])
+        let change = try XCTUnwrap((body["ItemChanges"] as? [[String: Any]])?.first)
+        XCTAssertEqual((change["ItemId"] as? [String: Any])?["ChangeKey"] as? String, "CK")
+    }
+
+    func testInlineAttachmentsAndDeleteJSON() throws {
+        let image = MailInlineImage(contentID: "c1@owawidget", name: "a.png", contentType: "image/png", data: Data([1, 2, 3]))
+        let attach = try body(OWAMailPayloads.createInlineAttachmentsJSON(parent: MailItemRef(id: "D1", changeKey: nil), images: [image], timeZoneID: zone))
+        let file = try XCTUnwrap((attach["Attachments"] as? [[String: Any]])?.first)
+        XCTAssertEqual(file["__type"] as? String, "FileAttachment:#Exchange")
+        XCTAssertEqual(file["ContentId"] as? String, "c1@owawidget")
+        XCTAssertEqual(file["IsInline"] as? Bool, true)
+        XCTAssertEqual(file["Content"] as? String, "AQID")
+        XCTAssertNil((attach["ParentItemId"] as? [String: Any])?["ChangeKey"])
+
+        let delete = try body(OWAMailPayloads.deleteDraftJSON(MailItemRef(id: "D1", changeKey: "CK"), timeZoneID: zone))
+        XCTAssertEqual(delete["DeleteType"] as? String, "HardDelete")
+    }
+
+    func testSendingResponsesParse() throws {
+        let saved = try JSONSerialization.jsonObject(with: Data(#"""
+        {"Body":{"ResponseMessages":{"Items":[{"ResponseCode":"NoError","Items":[{"__type":"Message:#Exchange","ItemId":{"Id":"D1","ChangeKey":"CK1"}}]}]}}}
+        """#.utf8))
+        XCTAssertEqual(OWAMailParsers.createdItemRef(fromJSON: saved), MailItemRef(id: "D1", changeKey: "CK1"))
+        // What OWA answered to a message it sent (HAR 2026-12-09).
+        let sent = try JSONSerialization.jsonObject(with: Data(#"""
+        {"Body":{"ResponseMessages":{"Items":[{"__type":"ItemInfoResponseMessage:#Exchange","ResponseCode":"NoError","ResponseClass":"Success","Items":[null]}]}}}
+        """#.utf8))
+        XCTAssertNil(OWAMailParsers.createdItemRef(fromJSON: sent))
+        let attached = try JSONSerialization.jsonObject(with: Data(#"""
+        {"Body":{"ResponseMessages":{"Items":[{"ResponseCode":"NoError","Attachments":[
+          {"AttachmentId":{"Id":"A1","RootItemId":"D1","RootItemChangeKey":"CK2"}},
+          {"AttachmentId":{"Id":"A2","RootItemId":"D1","RootItemChangeKey":"CK3"}}]}]}}}
+        """#.utf8))
+        XCTAssertEqual(OWAMailParsers.attachmentRootItemRef(fromJSON: attached), MailItemRef(id: "D1", changeKey: "CK3"))
+    }
+}
+
+final class OWAPreferringOWATests: XCTestCase {
+    private func client() throws -> OWAClient {
+        try OWAClient(serverURL: "https://owa.example.invalid", username: "tester", password: "unused")
+    }
+
+    private func run(_ client: OWAClient, readOnly: Bool = false, failing error: Error) async -> (result: String?, ewsCalls: Int) {
+        var ewsCalls = 0
+        let result = try? await client.preferringOWA("Test", readOnly: readOnly) { () async throws -> String in
+            throw error
+        } ews: { () async throws -> String in
+            ewsCalls += 1
+            return "ews"
+        }
+        return (result, ewsCalls)
+    }
+
+    func testOWAAnswerIsUsedWithoutEWS() async throws {
+        var ewsCalls = 0
+        let result = try await client().preferringOWA("Test") { "owa" } ews: { ewsCalls += 1; return "ews" }
+        XCTAssertEqual(result, "owa")
+        XCTAssertEqual(ewsCalls, 0)
+    }
+
+    func testRefusedJSONRequestGoesToEWS() async throws {
+        let client = try client()
+        for error: Error in [
+            OWAError.httpError(404, "<html>"),
+            OWAError.httpError(400, ""),
+            OWAError.httpError(500, "Cannot deserialize CreateItemJsonRequest"),
+            OWAError.ewsError("ErrorSchemaValidation"),
+        ] {
+            let outcome = await run(client, failing: error)
+            XCTAssertEqual(outcome.result, "ews", "\(error)")
+        }
+    }
+
+    func testChangeThatMayHaveWorkedIsNotRepeatedThroughEWS() async throws {
+        let client = try client()
+        for error: Error in [
+            OWAError.httpError(500, "Internal error"),
+            OWAError.ewsError("ErrorStaleObject"),
+            MailError.sendUncertain,
+            URLError(.timedOut),
+        ] {
+            let outcome = await run(client, failing: error)
+            XCTAssertNil(outcome.result, "\(error)")
+            XCTAssertEqual(outcome.ewsCalls, 0, "\(error)")
+        }
+    }
+
+    func testReadOnlyFallsBackOnAnyFailureButSignIn() async throws {
+        let client = try client()
+        let broken = await run(client, readOnly: true, failing: OWAError.invalidResponse)
+        XCTAssertEqual(broken.result, "ews")
+        let signIn = await run(client, readOnly: true, failing: OWAError.httpError(401, ""))
+        XCTAssertEqual(signIn.ewsCalls, 0, "a second sign-in attempt only counts toward a lockout")
+    }
+}
+
+final class OWAJSONMeetingPayloadsTests: XCTestCase {
+    private let moscow = OWAServerTimeZone(windowsID: "Russian Standard Time", zone: TimeZone(identifier: "Europe/Moscow")!)
+
+    private func body(_ payload: [String: Any]) throws -> [String: Any] {
+        let text = OWAClient.serializeJSONTypeFirst(payload)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        return try XCTUnwrap(json["Body"] as? [String: Any])
+    }
+
+    func testMeetingMatchesOWAsCreateCalendarEvent() throws {
+        let start = ISO8601DateFormatter().date(from: "2026-12-09T08:00:00Z")!
+        let payload = OWACreateCalendarEventPayload.createItemJSON(
+            title: "Тест", agenda: "", location: " Room 1 ", start: start, end: start.addingTimeInterval(1800),
+            requiredAttendees: [ResolvedAttendee(displayName: "A", email: "a@example.com", jobTitle: nil)],
+            timeZone: moscow, clientSeriesID: "s1"
+        )
+        let header = try XCTUnwrap(payload["Header"] as? [String: Any])
+        XCTAssertEqual(header["RequestServerVersion"] as? String, "V2017_08_18")
+        let body = try body(payload)
+        XCTAssertEqual(body["SendMeetingInvitations"] as? String, "SendToAllAndSaveCopy")
+        let folder = try XCTUnwrap((body["SavedItemFolderId"] as? [String: Any])?["BaseFolderId"] as? [String: Any])
+        XCTAssertEqual(folder["Id"] as? String, "calendar")
+        let item = try XCTUnwrap((body["Items"] as? [[String: Any]])?.first)
+        XCTAssertEqual(item["__type"] as? String, "CalendarItem:#Exchange")
+        XCTAssertEqual(item["Start"] as? String, "2026-12-09T11:00:00.000", "wall time in the header's zone")
+        XCTAssertEqual(item["End"] as? String, "2026-12-09T11:30:00.000")
+        XCTAssertEqual((item["Body"] as? [String: Any])?["Value"] as? String, "")
+        XCTAssertEqual((item["Location"] as? [String: Any])?["DisplayName"] as? String, "Room 1")
+        let attendee = try XCTUnwrap((item["RequiredAttendees"] as? [[String: Any]])?.first?["Mailbox"] as? [String: Any])
+        XCTAssertEqual(attendee["EmailAddress"] as? String, "a@example.com")
+        XCTAssertNil(item["OptionalAttendees"])
+    }
+
+    func testAppointmentWithoutAttendeesSendsNothing() throws {
+        let body = try body(OWACreateCalendarEventPayload.createItemJSON(
+            title: "x", agenda: "Plan", location: "", start: Date(), end: Date(), requiredAttendees: [], timeZone: moscow
+        ))
+        XCTAssertEqual(body["SendMeetingInvitations"] as? String, "SendToNone")
+        let item = try XCTUnwrap((body["Items"] as? [[String: Any]])?.first)
+        XCTAssertTrue(((item["Body"] as? [String: Any])?["Value"] as? String)?.contains("<div>Plan</div>") == true)
+    }
+
+    func testMeetingRemovalJSON() throws {
+        let cancel = try XCTUnwrap(OWAMeetingRemovalPayload.json(itemId: "I1", changeKey: "CK", mode: .cancelForAttendees, message: " Sorry ", timeZoneID: "UTC"))
+        XCTAssertEqual(cancel.action, "CreateItem")
+        let cancelBody = try body(cancel.payload)
+        XCTAssertEqual(cancelBody["MessageDisposition"] as? String, "SendAndSaveCopy")
+        let item = try XCTUnwrap((cancelBody["Items"] as? [[String: Any]])?.first)
+        XCTAssertEqual(item["__type"] as? String, "CancelCalendarItem:#Exchange")
+        XCTAssertEqual((item["ReferenceItemId"] as? [String: Any])?["ChangeKey"] as? String, "CK")
+        XCTAssertEqual((item["NewBodyContent"] as? [String: Any])?["Value"] as? String, "Sorry")
+
+        let delete = try XCTUnwrap(OWAMeetingRemovalPayload.json(itemId: "I1", changeKey: nil, mode: .deleteSilently, message: "x", timeZoneID: "UTC"))
+        XCTAssertEqual(delete.action, "DeleteItem")
+        let deleteBody = try body(delete.payload)
+        XCTAssertEqual(deleteBody["DeleteType"] as? String, "MoveToDeletedItems")
+        XCTAssertEqual(deleteBody["SendMeetingCancellations"] as? String, "SendToNone")
+
+        XCTAssertNil(OWAMeetingRemovalPayload.json(itemId: "I1", changeKey: nil, mode: .decline, message: "", timeZoneID: "UTC"),
+                     "a decline is RespondToCalendarEvent")
+    }
+
+    func testCategoryListFromJSON() throws {
+        let xml = #"<?xml version="1.0"?><categories><category name="Red one" color="0"/><category name="Plain" color="-1"/></categories>"#
+        let json: [String: Any] = ["Body": ["ResponseMessages": ["Items": [[
+            "ResponseCode": "NoError",
+            "UserConfiguration": ["XmlData": Data(xml.utf8).base64EncodedString()],
+        ]]]]]
+        XCTAssertEqual(OWACategoryListParser.colors(fromJSON: json), ["red one": 0, "plain": -1])
+        XCTAssertNil(OWACategoryListParser.colors(fromJSON: ["Body": [:]]))
+    }
+
+    func testResolveNamesFromJSON() throws {
+        let json = try JSONSerialization.jsonObject(with: Data(#"""
+        {"Body":{"ResponseMessages":{"Items":[{"ResponseCode":"NoError","ResolutionSet":{"Resolutions":[{
+          "Mailbox":{"Name":"u_alias","EmailAddress":"Ann@example.com","MailboxType":"Mailbox"},
+          "Contact":{"DisplayName":"Ann Lee","JobTitle":"Lead","Department":"IT","OfficeLocation":"5-01",
+            "PhysicalAddresses":[{"Key":"Business","City":"Moscow"}],
+            "EmailAddresses":[{"Key":"EmailAddress1","Value":"SMTP:ann.lee@example.com"}],
+            "ManagerMailbox":{"Mailbox":{"Name":"Bob","EmailAddress":"bob@example.com"}},
+            "DirectReports":[{"Mailbox":{}},{"Mailbox":{}}]}}]}}]}}}
+        """#.utf8))
+        let profile = try XCTUnwrap(try OWAResolveNamesParser.profile(fromJSON: json, email: "ann.lee@example.com"))
+        XCTAssertEqual(profile.name, "Ann Lee")
+        XCTAssertEqual(profile.title, "Lead")
+        XCTAssertEqual(profile.city, "Moscow")
+        XCTAssertEqual(profile.manager?.email, "bob@example.com")
+        XCTAssertEqual(profile.directReportsCount, 2)
+
+        let nobody = try JSONSerialization.jsonObject(with: Data(#"{"Body":{"ResponseMessages":{"Items":[{"ResponseCode":"ErrorNameResolutionNoResults"}]}}}"#.utf8))
+        XCTAssertNil(try OWAResolveNamesParser.profile(fromJSON: nobody, email: "x@example.com"))
+        XCTAssertThrowsError(try OWAResolveNamesParser.profile(fromJSON: ["Body": [:]], email: "x@example.com"),
+                             "an unknown shape goes to EWS, not to 'nobody'")
+    }
 }

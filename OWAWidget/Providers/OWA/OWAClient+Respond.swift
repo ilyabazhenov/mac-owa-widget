@@ -5,8 +5,8 @@ import Foundation
 /// id wrapped in `RecurringMasterItemId`, an optional note, and whether the organizer hears of it
 /// ("Don't send a response" sends `SendResponse: false`).
 ///
-/// The app's invitation panel still answers with EWS `CreateItem`/`AcceptItem`, which has neither
-/// a series scope nor a way to answer without a message: this is the MCP tool's path.
+/// Every answer goes this way first; EWS `AcceptItem` and kin, which have neither a series scope
+/// nor a way to answer without a message, are only the fallback (`OWAClient.preferringOWA`).
 enum OWARespondToCalendarEventPayload {
     static func response(_ action: MeetingResponseAction) -> String {
         switch action {

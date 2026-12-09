@@ -518,6 +518,32 @@ enum OWAMailParsers {
         return MailItemRef(id: id, changeKey: changeKey)
     }
 
+    /// The item `CreateItem` saved, from OWA JSON. `nil` when it was sent (OWA answers `[null]`).
+    static func createdItemRef(fromJSON json: Any) -> MailItemRef? {
+        for response in responseItems(json) {
+            for case let item as [String: Any] in response["Items"] as? [Any] ?? [] {
+                if let id = item["ItemId"] as? [String: Any], let value = id["Id"] as? String {
+                    return MailItemRef(id: value, changeKey: id["ChangeKey"] as? String)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// `attachmentRootItemRef(fromSOAP:)` from OWA JSON.
+    static func attachmentRootItemRef(fromJSON json: Any) -> MailItemRef? {
+        var latest: MailItemRef?
+        for response in responseItems(json) {
+            for case let attachment as [String: Any] in response["Attachments"] as? [Any] ?? [] {
+                if let id = attachment["AttachmentId"] as? [String: Any],
+                   let root = id["RootItemId"] as? String, let changeKey = id["RootItemChangeKey"] as? String {
+                    latest = MailItemRef(id: root, changeKey: changeKey)
+                }
+            }
+        }
+        return latest
+    }
+
     /// The draft after `CreateAttachment`: attaching changes its change key, which sending
     /// needs. The last attachment carries the latest one.
     static func attachmentRootItemRef(fromSOAP body: String) -> MailItemRef? {

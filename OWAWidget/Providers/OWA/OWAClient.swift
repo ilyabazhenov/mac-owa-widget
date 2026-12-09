@@ -237,6 +237,9 @@ actor OWAClient {
     private let password: String
 
     var canaryToken: String?
+    /// What each draft this client saved was written as, for OWA's `ComposeOperation` when it is
+    /// sent (`OWAMailPayloads.sendDraftJSON`). In memory: a draft from elsewhere goes without it.
+    var draftKinds: [String: MailOutgoing.Kind] = [:]
     /// The sign-in in progress: requests that hit an expired session at the same moment wait for
     /// it instead of each starting their own (each would be one more NTLM attempt against AD, and
     /// they would clear each other's cookies).
@@ -1035,7 +1038,81 @@ actor OWAClient {
     #endif
 
     func respondToMeeting(itemId: String, changeKey: String, action: MeetingResponseAction) async throws {
-        try await performEWSRespondRequest(itemId: itemId, changeKey: changeKey, action: action)
+        try await preferringOWA("RSVP") {
+            try await respondToMeetingThroughOWA(itemID: itemId, changeKey: changeKey, action: action)
+        } ews: {
+            try await performEWSRespondRequest(itemId: itemId, changeKey: changeKey, action: action)
+        }
+    }
+
+    /// The same answer as OWA's calendar gives it (`RespondToCalendarEvent`): this occurrence,
+    /// the organizer told. A version conflict is answered against the latest version, as on EWS.
+    private func respondToMeetingThroughOWA(itemID: String, changeKey: String?, action: MeetingResponseAction) async throws {
+        do {
+            try await respondToCalendarEvent(
+                itemID: itemID, changeKey: changeKey, series: false, action: action, notes: "", sendResponse: true
+            )
+            DiagnosticLog.event("RSVP \(action) via OWA succeeded")
+        } catch OWAError.ewsError(let code) where changeKey != nil && OWARespondToMeetingPayload.isStaleChangeKeyCode(code) {
+            DiagnosticLog.event("RSVP via OWA \(code), retrying without ChangeKey")
+            try await respondToMeetingThroughOWA(itemID: itemID, changeKey: nil, action: action)
+        } catch {
+            DiagnosticLog.event("RSVP \(action) via OWA failed: \(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    /// OWA JSON (`service.svc`) first, the way OWA itself does it, and EWS only when the server
+    /// did not take the JSON request at all. Some front-ends publish OWA without
+    /// `/EWS/Exchange.asmx`, or stop publishing it (field 2026-12-09: a 404 HTML page on every EWS
+    /// call while `service.svc` kept working), while `service.svc` is there wherever OWA is.
+    ///
+    /// - Parameter readOnly: a request that changes nothing goes to EWS after any failure but
+    ///   an authentication one (a second sign-in attempt only counts toward an AD lockout). One
+    ///   that changes something goes there only when the JSON request was refused before
+    ///   anything was done (`owaRequestNotTaken`): otherwise it may have worked.
+    func preferringOWA<T>(
+        _ area: String,
+        readOnly: Bool = false,
+        owa: () async throws -> T,
+        ews: () async throws -> T
+    ) async throws -> T {
+        do {
+            return try await owa()
+        } catch {
+            let retry = readOnly
+                ? !(error is CancellationError) && !OWAError.isAuthError(error)
+                : Self.owaRequestNotTaken(error)
+            guard retry else { throw error }
+            log.warning("\(area, privacy: .public) through OWA failed; trying EWS")
+            DiagnosticLog.event("\(area): OWA failed (\(Self.diagnosticName(of: error))), trying EWS")
+            return try await ews()
+        }
+    }
+
+    /// The JSON request was refused before anything happened: the action is unknown here (404),
+    /// the request could not be read (400, or 500 "Cannot deserialize …"), or Exchange rejected
+    /// its shape.
+    static func owaRequestNotTaken(_ error: Error) -> Bool {
+        let shapeCodes: Set<String> = ["ErrorSchemaValidation", "ErrorInvalidRequest", "ErrorInvalidServerVersion"]
+        switch error {
+        case OWAError.httpError(let status, let body):
+            return status == 400 || status == 404 || (status == 500 && body.range(of: "deserializ", options: .caseInsensitive) != nil)
+        case OWAError.ewsError(let code):
+            return shapeCodes.contains(code)
+        case MailError.serverError(let code):
+            return shapeCodes.contains(code)
+        default:
+            return false
+        }
+    }
+
+    private static func diagnosticName(of error: Error) -> String {
+        switch error {
+        case OWAError.httpError(let status, _): "HTTP \(status)"
+        case OWAError.ewsError(let code): code
+        default: "\((error as NSError).domain)#\((error as NSError).code)"
+        }
     }
 
     /// Retries a few times on stale HTTP keep-alive (`URLError.networkConnectionLost`).
@@ -1357,7 +1434,7 @@ actor OWAClient {
         return rows
     }
 
-    // MARK: - CreateCalendarEvent (EWS SOAP)
+    // MARK: - CreateCalendarEvent (OWA JSON, EWS SOAP when the server refuses it)
 
     func createCalendarEvent(
         title: String,
@@ -1369,17 +1446,32 @@ actor OWAClient {
         optionalAttendees: [ResolvedAttendee] = [],
         folderIdentifier: OWAFolderIdentifier?
     ) async throws {
-        try await createCalendarEvent(
-            title: title,
-            agenda: agenda,
-            location: location,
-            start: start,
-            end: end,
-            requiredAttendees: requiredAttendees,
-            optionalAttendees: optionalAttendees,
-            folderIdentifier: folderIdentifier,
-            attempt: 0
-        )
+        try await preferringOWA("CreateItem") {
+            // Invitations go out with it: never repeated after a broken connection.
+            _ = try await owaChangeCall(
+                action: "CreateCalendarEvent",
+                payload: OWACreateCalendarEventPayload.createItemJSON(
+                    title: title, agenda: agenda, location: location, start: start, end: end,
+                    requiredAttendees: requiredAttendees, optionalAttendees: optionalAttendees,
+                    timeZone: OWAServerTimeZone.current
+                ),
+                mayRepeat: false,
+                note: "required=\(requiredAttendees.count) optional=\(optionalAttendees.count)",
+                area: "Meeting"
+            )
+        } ews: {
+            try await createCalendarEvent(
+                title: title,
+                agenda: agenda,
+                location: location,
+                start: start,
+                end: end,
+                requiredAttendees: requiredAttendees,
+                optionalAttendees: optionalAttendees,
+                folderIdentifier: folderIdentifier,
+                attempt: 0
+            )
+        }
     }
 
     private func createCalendarEvent(

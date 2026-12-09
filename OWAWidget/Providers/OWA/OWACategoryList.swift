@@ -28,6 +28,24 @@ enum OWACategoryListPayload {
         """
     }
 
+    /// The same through OWA JSON. `UserConfigurationName` is a `TargetFolderId` with a name in
+    /// the EWS schema, hence `BaseFolderId`.
+    static func json(timeZoneID: String) -> [String: Any] {
+        [
+            "__type": "GetUserConfigurationJsonRequest:#Exchange",
+            "Header": OWAMailPayloads.header(version: "Exchange2013", timeZoneID: timeZoneID),
+            "Body": [
+                "__type": "GetUserConfigurationRequest:#Exchange",
+                "UserConfigurationName": [
+                    "__type": "UserConfigurationNameType:#Exchange",
+                    "Name": "CategoryList",
+                    "BaseFolderId": ["__type": "DistinguishedFolderId:#Exchange", "Id": "calendar"],
+                ] as [String: Any],
+                "UserConfigurationProperties": "XmlData",
+            ] as [String: Any],
+        ]
+    }
+
     /// A mailbox whose categories were never edited has no list yet: an answer, not a failure.
     static let acceptedCodes: Set<String> = ["ErrorItemNotFound"]
 }
@@ -40,6 +58,24 @@ enum OWACategoryListParser {
               let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters)
         else { return nil }
         return colors(fromListXML: data)
+    }
+
+    /// From an OWA JSON answer: the first `XmlData` string anywhere in it.
+    static func colors(fromJSON json: Any) -> [String: Int]? {
+        guard let base64 = xmlData(in: json),
+              let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters)
+        else { return nil }
+        return colors(fromListXML: data)
+    }
+
+    private static func xmlData(in value: Any) -> String? {
+        if let object = value as? [String: Any] {
+            if let text = object["XmlData"] as? String, !text.isEmpty { return text }
+            for child in object.values { if let found = xmlData(in: child) { return found } }
+        } else if let array = value as? [Any] {
+            for child in array { if let found = xmlData(in: child) { return found } }
+        }
+        return nil
     }
 
     static func colors(fromListXML data: Data) -> [String: Int]? {
@@ -95,17 +131,29 @@ enum OWACategoryListParser {
 }
 
 extension OWAClient {
-    /// One EWS `GetUserConfiguration` request for the user's category list. `nil` when the
-    /// mailbox has none yet or the answer carries no list.
+    /// One `GetUserConfiguration` request for the user's category list, OWA JSON first. `nil`
+    /// when the mailbox has none yet or the answer carries no list.
     func categoryColors() async throws -> [String: Int]? {
-        let body = try await ewsCall(
-            action: "GetUserConfiguration",
-            soap: OWACategoryListPayload.soap(),
-            mayRepeat: true,
-            note: "CategoryList",
-            area: "Calendar",
-            acceptedCodes: OWACategoryListPayload.acceptedCodes
-        )
-        return OWACategoryListParser.colors(fromSOAP: body)
+        try await preferringOWA("CategoryList", readOnly: true) {
+            let data = try await mailServiceCall(action: "GetUserConfiguration", payload: OWACategoryListPayload.json(timeZoneID: windowsTimezoneID()))
+            guard let json = try? JSONSerialization.jsonObject(with: data) else { throw OWAError.invalidResponse }
+            if let code = OWAMailParsers.errorCode(in: json) {
+                if OWACategoryListPayload.acceptedCodes.contains(code) { return nil }
+                throw OWAError.ewsError(code)
+            }
+            // An answer without a list would hide every colour: EWS is asked instead.
+            guard let colors = OWACategoryListParser.colors(fromJSON: json) else { throw OWAError.invalidResponse }
+            return colors
+        } ews: {
+            let body = try await ewsCall(
+                action: "GetUserConfiguration",
+                soap: OWACategoryListPayload.soap(),
+                mayRepeat: true,
+                note: "CategoryList",
+                area: "Calendar",
+                acceptedCodes: OWACategoryListPayload.acceptedCodes
+            )
+            return OWACategoryListParser.colors(fromSOAP: body)
+        }
     }
 }
