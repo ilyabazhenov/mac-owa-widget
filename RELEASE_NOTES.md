@@ -1,6 +1,10 @@
-## v1.0.66 - 2026-12-01
+## v1.0.66 - 2026-12-09
 
 ### RU
+
+#### Работа без EWS
+
+- **Ответы на приглашения и письма работают там, где закрыт EWS.** Ответы на приглашения, отправка писем, создание и отмена встреч, цвета категорий и профили коллег теперь идут тем же путём, что и веб-OWA (`service.svc`). Раньше они шли через EWS и на серверах, где EWS закрыт, падали с «HTTP 404». EWS остался запасным путём: приложение обращается к нему, только если сервер не принял запрос, поэтому письмо или приглашение не уйдёт дважды.
 
 #### Почта
 
@@ -21,6 +25,7 @@
 - **Клиенты спрашиваются точнее.** Отдельно от обычного запуска спрашиваются: подключение к сокету в обход моста, Electron-приложение в режиме Node, запуск с модулем предзагрузки (`-r`, `--require`, `--import`, `--loader`, в том числе из `NODE_OPTIONS`) и с отладчиком (`--inspect*`, `--remote-debugging-*`). Раньше `node -r другой.js разрешённый.js` получал разрешение `разрешённый.js`. Клиенты с `-r` в командной строке после обновления спросят разрешение один раз заново.
 - **Невидимые символы.** Пустая клетка Брайля (U+2800) отвергается в тексте встречи, ответа на приглашение и письма (`create_meeting`, `cancel_meeting`, `respond_to_meeting`, `prepare_mail`) так же, как символы нулевой ширины: цепочкой таких клеток можно было увести часть текста за край окна подтверждения.
 - **Окно подтверждения встречи** показывает всех участников, если домен вашей организации не удалось определить.
+- **`list_mail` не повторяет тред на стыке страниц.** Последний тред страницы больше не приходит ещё раз ни в том же вызове, ни по `next_cursor`, а при `limit: 1` курсор больше не зацикливается.
 
 #### Установка
 
@@ -29,6 +34,10 @@
 3. Все последующие обновления устанавливаются автоматически через кнопку «Установить» внутри приложения.
 
 ### EN
+
+#### Works without EWS
+
+- **Invitation answers and email work where EWS is closed.** Answering invitations, sending email, creating and cancelling meetings, category colours and colleagues' profiles now go the same way as OWA on the web (`service.svc`). They used to go through EWS and failed with "HTTP 404" on servers where EWS is closed. EWS stays as a fallback: the app turns to it only when the server did not accept the request, so an email or an invitation is never sent twice.
 
 #### Mail
 
@@ -49,6 +58,7 @@
 - **Clients are asked about more precisely.** These are asked about separately from a plain launch: connecting to the socket without the bridge, an Electron app running as Node, a launch with a preload module (`-r`, `--require`, `--import`, `--loader`, including via `NODE_OPTIONS`) and with a debugger (`--inspect*`, `--remote-debugging-*`). `node -r other.js allowed.js` used to get `allowed.js`'s permission. Clients with `-r` on their command line will be asked once more after the update.
 - **Invisible characters.** A blank Braille cell (U+2800) is refused in meeting, invitation-reply and email text (`create_meeting`, `cancel_meeting`, `respond_to_meeting`, `prepare_mail`) just like zero-width characters: a run of them could push part of the text past the edge of the confirmation window.
 - **The meeting confirmation window** lists every attendee when your organisation's domain could not be determined.
+- **`list_mail` no longer repeats a thread between pages.** The last thread of a page no longer comes again, either within the same call or through `next_cursor`, and with `limit: 1` the cursor no longer loops.
 
 #### Installation
 
