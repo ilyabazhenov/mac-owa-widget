@@ -537,11 +537,11 @@ enum OWACalendarEventAttendeesParser {
 /// entries have the same shape, and `GetFileAttachment` gives out either by `AttachmentId`.
 /// No request of its own: checked live on Exchange 2019 (2026-12-15), `GetCalendarEvent` returns
 /// the list unasked, an occurrence of a series its own one, and `GetCalendarView` the
-/// `HasAttachments` flag. The item is the object that has both `ItemId` and `Attachments`;
-/// without the field the meeting has none.
+/// `HasAttachments` flag. The item is the object that has both `ItemId` and `Attachments`.
+/// `nil` without the field: the meeting has none, unless the flag says otherwise.
 enum OWACalendarEventAttachmentsParser {
-    static func attachments(fromJSONData data: Data) -> [MailAttachmentInfo] {
-        guard let json = try? JSONSerialization.jsonObject(with: data), let list = find(in: json) else { return [] }
+    static func attachments(fromJSONData data: Data) -> [MailAttachmentInfo]? {
+        guard let json = try? JSONSerialization.jsonObject(with: data), let list = find(in: json) else { return nil }
         return list.compactMap(OWAMailParsers.attachment(from:))
     }
 

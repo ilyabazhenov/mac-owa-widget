@@ -41,6 +41,10 @@ final class MeetingAttachmentsSectionTests: XCTestCase {
     func testKnownFilesShowWhileDetailsReload() {
         let files = [file("1", "a.pdf")]
         XCTAssertEqual(section(.loading, meeting(hasAttachments: true, loaded: files)), .files(files))
+        let picture = file("2", "image001.png", inline: true)
+        for state in [MeetingDetailContentView.DetailsLoadState.loading, .failed] {
+            XCTAssertEqual(section(state, meeting(hasAttachments: true, loaded: files + [picture])), .files(files))
+        }
     }
 
     func testPicturesOfTheAgendaAreNotFiles() {
@@ -48,6 +52,13 @@ final class MeetingAttachmentsSectionTests: XCTestCase {
         XCTAssertEqual(section(.loaded(CalendarEventDetails(attendees: [], attachments: [picture])), meeting(hasAttachments: true)), .hidden)
         XCTAssertEqual(section(.loaded(CalendarEventDetails(attendees: [], attachments: [picture, pdf])), meeting()), .files([pdf]))
         XCTAssertEqual(section(.loaded(CalendarEventDetails(attendees: [], attachments: nil)), meeting()), .hidden)
+    }
+
+    func testFlaggedMeetingWithoutAListSaysSo() {
+        let details = CalendarEventDetails(attendees: [], attachments: nil)
+        XCTAssertEqual(section(.loaded(details), meeting(hasAttachments: true)), .failed)
+        XCTAssertTrue(meeting(hasAttachments: true).withDetails(details).showsAttachments, "the paperclip stays")
+        XCTAssertEqual(meeting().withDetails(details).detailedAttachments, [], "not asked again")
     }
 
     func testFourFilesShowWholeFiveFold() {
@@ -62,7 +73,7 @@ final class MeetingAttachmentsSectionTests: XCTestCase {
 final class MeetingAttachmentsModelTests: XCTestCase {
     private var folder: URL!
     private var shown: [URL] = []
-    private var alerts: [String] = []
+    private var alerts: [[String]] = []
     private var popoverVisible = true
 
     override func setUp() async throws {
@@ -81,7 +92,7 @@ final class MeetingAttachmentsModelTests: XCTestCase {
             previewDirectory: previews,
             isPopoverVisible: { [unowned self] in popoverVisible },
             showPreview: { [unowned self] in shown.append($0) },
-            reportSaveFailure: { [unowned self] name, _ in alerts.append(name) }
+            reportSaveFailure: { [unowned self] names, _ in alerts.append(names) }
         )
     }
 
@@ -192,7 +203,7 @@ final class MeetingAttachmentsModelTests: XCTestCase {
         XCTAssertTrue(alerts.isEmpty)
 
         await model.save(info, of: event, to: target) { _, _, _ in throw URLError(.timedOut) }
-        XCTAssertEqual(alerts, ["plan.pdf"])
+        XCTAssertEqual(alerts, [["plan.pdf"]])
 
         model.cardDidAppear(event, in: .popover)
         await model.save(info, of: event, to: target) { _, _, _ in throw URLError(.timedOut) }
@@ -210,6 +221,61 @@ final class MeetingAttachmentsModelTests: XCTestCase {
         let saved = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
         XCTAssertEqual(saved, ["README", "plan 2.pdf", "plan 3.pdf", "plan.pdf"])
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("plan.pdf")), Data("old".utf8))
+    }
+
+    func testSaveAllTakesAFileThatIsStillOnItsWayToAPreview() async {
+        let model = makeModel(), event = meeting(), target = folder.appendingPathComponent("all", isDirectory: true)
+        try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        model.cardDidAppear(event, in: .popover)
+        await model.preview(file("f1", "a.pdf"), of: event) { [writes] info, event, url in
+            await model.saveAll([info, file("f2", "b.pdf")], of: event, to: target, download: writes)
+            XCTAssertEqual(model.pending, ["f1"], "the preview is still on its way")
+            try await writes(info, event, url)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.path).sorted(), ["a.pdf", "b.pdf"])
+        XCTAssertTrue(model.pending.isEmpty)
+    }
+
+    func testSaveAllTellsOnceAboutEveryFailure() async {
+        let model = makeModel(), files = [file("f1", "a.pdf"), file("f2", "b.pdf"), file("f3", "c.pdf")]
+        await model.saveAll(files, of: meeting(), to: folder) { info, _, url in
+            if info.id != "f2" { throw URLError(.timedOut) }
+            try Data().write(to: url)
+        }
+        XCTAssertEqual(alerts, [["a.pdf", "c.pdf"]])
+    }
+
+    func testRejectedPasswordStopsTheRest() async {
+        let event = meeting(), files = [file("f1", "a.pdf"), file("f2", "b.pdf")]
+        for error in [OWAError.authenticationFailed("no"), MailError.blocked("locked")] as [Error] {
+            alerts = []
+            var requests = 0
+            let model = makeModel()
+            await model.saveAll(files, of: event, to: folder) { _, _, _ in requests += 1; throw error }
+            XCTAssertEqual(requests, 1)
+            XCTAssertEqual(alerts, [["a.pdf", "b.pdf"]])
+            model.cardDidAppear(event, in: .popover)
+            await model.saveAll(files, of: event, to: folder) { _, _, _ in throw error }
+            XCTAssertEqual(Set(model.failures.keys), ["f1", "f2"])
+        }
+    }
+
+    func testCopySomebodyChangedOutlivesTheOthers() async throws {
+        let files = FileManager.default, lifetime = MailAttachmentFiles.previewLifetime
+        let untouched = try await MailAttachmentFiles.previewCopy(named: "a.xlsx", in: previews) { try Data("a".utf8).write(to: $0) }
+        let changed = try await MailAttachmentFiles.previewCopy(named: "b.xlsx", in: previews) { try Data("b".utf8).write(to: $0) }
+        XCTAssertFalse(files.isWritableFile(atPath: changed.path), "an app has to ask where to save")
+        XCTAssertNotNil(try changed.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
+
+        let edit = Date().addingTimeInterval(600)
+        try files.setAttributes([.modificationDate: edit], ofItemAtPath: changed.path)
+        MailAttachmentFiles.clearStalePreviews(in: [previews], now: Date().addingTimeInterval(lifetime + 60))
+        XCTAssertFalse(files.fileExists(atPath: untouched.path))
+        XCTAssertTrue(files.fileExists(atPath: changed.path))
+        MailAttachmentFiles.clearStalePreviews(in: [previews], lifetime: 0, now: Date().addingTimeInterval(1))
+        XCTAssertTrue(files.fileExists(atPath: changed.path), "nor when the mail window closes")
+        MailAttachmentFiles.clearStalePreviews(in: [previews], now: edit.addingTimeInterval(MailAttachmentFiles.editedPreviewLifetime + 60))
+        XCTAssertFalse(files.fileExists(atPath: changed.path))
     }
 
     func testStaleCopiesGoFreshOnesStay() throws {

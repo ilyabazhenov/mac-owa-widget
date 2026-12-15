@@ -32,7 +32,7 @@ struct CalendarEventDetails: Sendable, Hashable {
     /// meetings (as the series id), so for a one-off meeting this is the only source.
     let icalUID: String?
     /// Files and messages attached to the meeting, pictures pasted into the agenda included
-    /// (`isInline`). `nil` when the calendar does not tell (EventKit).
+    /// (`isInline`). `nil` when the calendar does not tell (EventKit, or no list in the answer).
     let attachments: [MailAttachmentInfo]?
 
     init(
@@ -249,8 +249,9 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
             fullBody: details.body ?? fullBody,
             fullBodyHTML: details.bodyHTML ?? fullBodyHTML,
             hasAttachments: hasAttachments,
-            // Loaded is loaded: a calendar that tells nothing of attachments is not asked again.
-            detailedAttachments: details.attachments ?? detailedAttachments ?? []
+            // Loaded is loaded: a calendar that tells nothing of attachments is not asked again,
+            // unless it flagged the meeting and the list is what is missing.
+            detailedAttachments: details.attachments ?? detailedAttachments ?? (hasAttachments ? nil : [])
         )
     }
 

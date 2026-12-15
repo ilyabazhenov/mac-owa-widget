@@ -218,6 +218,7 @@
 "meeting.attachments.more" = "Ещё %d";
 "meeting.attachments.saveAll" = "Сохранить все…";
 "meeting.attachments.saveFailed" = "Не удалось сохранить «%@»";
+"meeting.attachments.saveFailedSeveral" = "Не удалось сохранить файлы: %d";
 "meeting.attendees.title" = "Участники";
 "meeting.attendees.required" = "Обязательные";
 "meeting.attendees.optional" = "Необязательные";

@@ -38,13 +38,28 @@ enum PopoverCompanion {
         raised = nil
     }
 
-    /// Runs a save or open panel above the popover. A modal session sets the panel's level as it
-    /// starts, so the panel is raised from inside it.
+    /// Runs a save or open panel above the popover.
     static func runModal(_ panel: NSSavePanel) -> NSApplication.ModalResponse {
+        runModal(panel) { panel.runModal() }
+    }
+
+    /// Runs an alert above the popover: behind it, the app would look frozen.
+    @discardableResult
+    static func runModal(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        runModal(alert.window) { alert.runModal() }
+    }
+
+    /// A modal session sets the window's level as it starts, so the window is raised from inside
+    /// it. A preview raised before gets its place above the popover back afterwards.
+    private static func runModal(_ window: NSWindow, _ run: () -> NSApplication.ModalResponse) -> NSApplication.ModalResponse {
+        let previous = raised?.window
         RunLoop.main.perform(inModes: [.modalPanel]) {
-            MainActor.assumeIsolated { raise(panel) }
+            MainActor.assumeIsolated { raise(window) }
         }
-        defer { lower() }
-        return panel.runModal()
+        defer {
+            lower()
+            if let previous, previous.isVisible { raise(previous) }
+        }
+        return run()
     }
 }

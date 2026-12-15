@@ -114,7 +114,8 @@ final class MCPServerService: ObservableObject {
                 canSendMail = false
                 canOrganizeMail = false
                 canArrangeMail = false
-                canDownloadAttachments = false
+                // Not `canDownloadAttachments`: it also serves meetings, and an email's files are
+                // closed by this switch anyway.
             }
             settingsChanged()
             MCPDebugLog.log("mailRead=\(canReadMail)")

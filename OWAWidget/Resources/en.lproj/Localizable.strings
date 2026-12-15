@@ -218,6 +218,7 @@
 "meeting.attachments.more" = "%d more";
 "meeting.attachments.saveAll" = "Save All…";
 "meeting.attachments.saveFailed" = "Couldn't save “%@”";
+"meeting.attachments.saveFailedSeveral" = "Couldn't save %d files";
 "meeting.attendees.title" = "Participants";
 "meeting.attendees.required" = "Required";
 "meeting.attendees.optional" = "Optional";

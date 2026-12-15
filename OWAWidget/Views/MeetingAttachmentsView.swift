@@ -136,10 +136,17 @@ struct MeetingAgendaAttachmentsView: View {
     @State private var state: MeetingDetailContentView.DetailsLoadState = .idle
     @State private var attempt = 0
 
+    /// An edited meeting may have other files.
+    private struct Request: Equatable {
+        let changeKey: String?
+        let attempt: Int
+    }
+
     var body: some View {
         MeetingAttachmentsView(event: event, state: state, isCompact: true) { attempt += 1 }
-            .task(id: attempt) {
-                state = .loading
+            .task(id: Request(changeKey: event.changeKey, attempt: attempt)) {
+                // The files on screen stay until the new list is here.
+                if case .loaded = state {} else { state = .loading }
                 do {
                     let details = try await calendarService.loadDetails(for: event)
                     guard !Task.isCancelled else { return }

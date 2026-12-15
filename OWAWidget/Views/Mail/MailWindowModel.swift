@@ -113,8 +113,9 @@ enum MailAttachmentFiles {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
     }
 
+    /// The mail window closed: its copies go at once, except those somebody changed.
     static func clearPreviews() {
-        try? FileManager.default.removeItem(at: previewDirectory)
+        clearStalePreviews(in: [previewDirectory], lifetime: 0)
     }
 
     /// Quick Look copies of files opened from a meeting's card. Apart from mail's: closing the
@@ -128,17 +129,42 @@ enum MailAttachmentFiles {
     /// closes it too, and the other app then reads this very file.
     static let previewLifetime: TimeInterval = 3600
 
-    /// Removes copies older than `previewLifetime`: those of the calendar, and those the inbox
-    /// panel left without the mail window ever opening (and closing).
-    static func clearStalePreviews(in directories: [URL] = [previewDirectory, meetingPreviewDirectory], now: Date = Date()) {
+    /// How long a copy somebody changed is kept, from its last change. The copy is read-only, but
+    /// an app may be told to write it all the same, and then it holds the only version of that work.
+    static let editedPreviewLifetime: TimeInterval = 7 * 24 * 3600
+
+    /// Removes copies older than `lifetime`: those of the calendar, and those the inbox panel
+    /// left without the mail window ever opening (and closing).
+    static func clearStalePreviews(
+        in directories: [URL] = [previewDirectory, meetingPreviewDirectory], lifetime: TimeInterval = previewLifetime, now: Date = Date()
+    ) {
         let files = FileManager.default
         for directory in directories {
             let folders = (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey])) ?? []
             for folder in folders {
                 let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
-                if now.timeIntervalSince(created) >= previewLifetime { try? files.removeItem(at: folder) }
+                guard now.timeIntervalSince(created) >= lifetime else { continue }
+                if let edited = lastEdit(in: folder, created: created), now.timeIntervalSince(edited) < editedPreviewLifetime { continue }
+                try? files.removeItem(at: folder)
             }
         }
+    }
+
+    /// Makes a finished copy read-only, so that an app it is opened with asks where to save
+    /// changes, and dates it as its folder: a later date means somebody changed it.
+    static func sealPreview(_ file: URL) {
+        markQuarantined(file)
+        let created = (try? file.deletingLastPathComponent().resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date()
+        try? FileManager.default.setAttributes([.modificationDate: created, .posixPermissions: 0o400], ofItemAtPath: file.path)
+    }
+
+    /// When a file of the copy's folder was last changed; `nil` when the copy is as downloaded.
+    private static func lastEdit(in folder: URL, created: Date) -> Date? {
+        let contents = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return contents
+            .compactMap { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+            .filter { $0.timeIntervalSince(created) > 1 }
+            .max()
     }
 
     /// Sweeps stale copies now and once more when the ones made by now have grown stale.
@@ -164,7 +190,7 @@ enum MailAttachmentFiles {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
-        markQuarantined(file)
+        sealPreview(file)
         sweepPreviews()
         return file
     }
@@ -1450,7 +1476,7 @@ final class MailWindowModel: ObservableObject {
             let fileExtension = UTType(mimeType: image.type)?.preferredFilenameExtension ?? "png"
             let file = folder.appendingPathComponent("image." + fileExtension)
             try image.data.write(to: file, options: .atomic)
-            MailAttachmentFiles.markQuarantined(file)
+            MailAttachmentFiles.sealPreview(file)
             MailQuickLook.shared.show(file)
         } catch {
             show(error)
