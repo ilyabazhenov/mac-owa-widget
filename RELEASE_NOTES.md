@@ -1,20 +1,54 @@
-## Unreleased
+## v1.0.67 - 2026-12-15
 
 ### RU
 
-- **Вложения встреч.** Файлы, приложенные к встрече, видны в её карточке и в повестке окна почты: клик открывает быстрый просмотр, рядом кнопка «Сохранить». В таймлайне и поиске такие встречи отмечены скрепкой. Просмотр и сохранение вложений из поповера больше не прячутся под ним.
-- **MCP: вложения встреч.** `get_event_details` показывает файлы, приложенные к встрече, а `get_mail_attachment` их скачивает (за «Давать скачивать вложения», доступ к почте не нужен); в списках у таких встреч `has_attachments`.
+#### В приложении
+
+- **Вложения встреч.** Файлы, приложенные к встрече, видны в её карточке и в повестке окна почты. Клик открывает быстрый просмотр, рядом кнопка «Сохранить», а несколько файлов сразу сохраняет «Сохранить все…» в меню по правому клику. Если файлов четыре и больше, видны два и «Ещё N». В таймлайне, поиске и повестке такие встречи отмечены скрепкой.
+- **Просмотр не прячется под поповером.** Быстрый просмотр и окна сохранения, открытые из поповера, показываются поверх него.
+- **Копия в просмотре — только для чтения.** Это касается и вложений писем. Если открыть файл из просмотра в другой программе и изменить, сохраняйте правки в другое место: копия для просмотра временная.
 - **Таймлайн.** У пересекающихся встреч строка со временем больше не сминается: время видно целиком, «Орг.» не переносится, а если места мало, пропадают имя организатора, «Орг.» и значки.
+
+#### MCP
+
+- **Вложения встреч.** `get_event_details` показывает файлы, приложенные к встрече, а `get_mail_attachment` их скачивает. В списках у таких встреч есть `has_attachments`.
+- **Кому доступны файлы встреч.** Их открывает та же настройка «Давать скачивать вложения», что и вложения писем, доступ к почте не нужен. Если она у вас уже включена, ассистенты, которым разрешён календарь, смогут скачивать файлы встреч без нового вопроса. Выключение почты эту настройку больше не сбрасывает: вложения писем закроются, а файлы встреч останутся доступны, пока вы не выключите её саму.
+
+#### Безопасность
+
 - **Имена вложений без маскировки.** Из имени файла в письме или встрече убираются невидимые символы, символы смены направления текста и длинные цепочки пробелов: ими можно было выдать программу за документ.
 - **Меньше риска блокировки учётной записи.** Когда сервер отверг пароль, карточка встречи и повестка больше не делают запросов к нему, пока вы не введёте пароль заново.
 
+#### Установка
+
+1. Скачайте `.zip`, распакуйте и перенесите `OWAWidget.app` в `/Applications`.
+2. Запустите приложение — дополнительных шагов не нужно.
+3. Все последующие обновления устанавливаются автоматически через кнопку «Установить» внутри приложения.
+
 ### EN
 
-- **Meeting attachments.** A meeting's card and the mail window's agenda list the files attached to it: a click opens Quick Look, with a "Save" button beside it. The timeline and search mark such meetings with a paperclip. Previews and save dialogs opened from the popover no longer hide behind it.
-- **MCP: meeting attachments.** `get_event_details` lists the files attached to a meeting and `get_mail_attachment` downloads them (behind "Let assistants download attachments", no access to mail needed); lists mark such meetings with `has_attachments`.
+#### In the app
+
+- **Meeting attachments.** A meeting's card and the mail window's agenda list the files attached to it. A click opens Quick Look, with a "Save" button beside it, and "Save All…" in the right-click menu saves several at once. With four files or more, two are shown and the rest fold behind "N more". The timeline, search and the agenda mark such meetings with a paperclip.
+- **Previews stay above the popover.** Quick Look and save dialogs opened from the popover no longer hide behind it.
+- **A previewed copy is read-only.** This goes for email attachments too. If you open a file from the preview in another app and change it, save your changes somewhere else: the preview copy is temporary.
 - **Timeline.** The time line of overlapping meetings no longer gets squeezed: the time stays whole, "Host" stays on one line, and when space is short the organizer's name, "Host" and the marks go.
+
+#### MCP
+
+- **Meeting attachments.** `get_event_details` lists the files attached to a meeting and `get_mail_attachment` downloads them. Lists mark such meetings with `has_attachments`.
+- **Who can get meeting files.** The same switch as for email attachments, "Let assistants download attachments", opens them; no access to mail is needed. If you already have it on, assistants allowed to read the calendar can download meeting files without a new question. Turning mail off no longer resets this switch: email attachments close, while meeting files stay available until you turn off the switch itself.
+
+#### Security
+
 - **Attachment names without disguise.** File names in emails and meetings lose invisible characters, text direction controls and long runs of spaces, which could pass a program off as a document.
 - **Less risk of an account lockout.** Once the server has rejected the password, a meeting's card and the agenda make no more requests to it until you enter the password again.
+
+#### Installation
+
+1. Download the `.zip`, unzip it and move `OWAWidget.app` to `/Applications`.
+2. Launch the app — no extra steps needed.
+3. All subsequent updates install automatically via the "Install" button inside the app.
 
 ## v1.0.66 - 2026-12-09
 
