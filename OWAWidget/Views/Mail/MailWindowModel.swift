@@ -62,13 +62,19 @@ struct MailScrollTarget: Equatable {
 
 /// The "Open in OWA" link for a message.
 enum MailOWALink {
-    static func url(serverURL: String, itemID: String) -> URL? {
+    /// What OWA opens the item with: its reading page differs for mail and for meetings.
+    enum Item: String {
+        case message = "ReadMessageItem"
+        case meeting = "ICalendarItemDetailsViewModelFactory"
+    }
+
+    static func url(serverURL: String, itemID: String, item: Item = .message) -> URL? {
         guard let base = try? OWAClient.parseBaseURL(serverURL),
               var components = URLComponents(url: base.appendingPathComponent("owa/"), resolvingAgainstBaseURL: false) else { return nil }
         components.queryItems = [
             URLQueryItem(name: "ItemID", value: itemID),
             URLQueryItem(name: "exvsurl", value: "1"),
-            URLQueryItem(name: "viewmodel", value: "ReadMessageItem"),
+            URLQueryItem(name: "viewmodel", value: item.rawValue),
         ]
         components.percentEncodedQuery = components.percentEncodedQuery?
             .replacingOccurrences(of: "+", with: "%2B")
@@ -98,13 +104,91 @@ enum MailAttachmentFiles {
 
     static func preparePreviewDirectory() throws -> URL {
         let directory = previewDirectory
+        try prepare(directory)
+        return directory
+    }
+
+    private static func prepare(_ directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-        return directory
     }
 
     static func clearPreviews() {
         try? FileManager.default.removeItem(at: previewDirectory)
+    }
+
+    /// Quick Look copies of files opened from a meeting's card. Apart from mail's: closing the
+    /// mail window must not delete a file the user opened from the calendar.
+    static var meetingPreviewDirectory: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("owawidget-meeting-preview", isDirectory: true)
+    }
+
+    /// How long a copy may outlive its preview. Not deleted as the preview closes: "Open with…"
+    /// closes it too, and the other app then reads this very file.
+    static let previewLifetime: TimeInterval = 3600
+
+    /// Removes copies older than `previewLifetime`: those of the calendar, and those the inbox
+    /// panel left without the mail window ever opening (and closing).
+    static func clearStalePreviews(in directories: [URL] = [previewDirectory, meetingPreviewDirectory], now: Date = Date()) {
+        let files = FileManager.default
+        for directory in directories {
+            let folders = (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey])) ?? []
+            for folder in folders {
+                let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+                if now.timeIntervalSince(created) >= previewLifetime { try? files.removeItem(at: folder) }
+            }
+        }
+    }
+
+    /// Sweeps stale copies now and once more when the ones made by now have grown stale.
+    @MainActor
+    static func sweepPreviews() {
+        clearStalePreviews()
+        Task {
+            try? await Task.sleep(for: .seconds(previewLifetime + 1))
+            clearStalePreviews()
+        }
+    }
+
+    /// Downloads a file into a private folder of its own under `directory`, for Quick Look.
+    @MainActor
+    static func previewCopy(named name: String, in directory: URL, download: (URL) async throws -> Void) async throws -> URL {
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try prepare(directory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let file = folder.appendingPathComponent(safeFileName(name))
+        do {
+            try await download(file)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        markQuarantined(file)
+        sweepPreviews()
+        return file
+    }
+
+    /// Asks where to save a file; `nil` when the user cancels.
+    @MainActor
+    static func askDestination(for name: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = safeFileName(name)
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        return PopoverCompanion.runModal(panel) == .OK ? panel.url : nil
+    }
+
+    /// `name` in `folder`, numbered ("plan 2.pdf") when a file of that name is there already.
+    static func freeURL(for name: String, in folder: URL) -> URL {
+        let safe = safeFileName(name) as NSString
+        var url = folder.appendingPathComponent(safe as String)
+        var number = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            let numbered = "\(safe.deletingPathExtension) \(number)"
+            url = folder.appendingPathComponent(safe.pathExtension.isEmpty ? numbered : "\(numbered).\(safe.pathExtension)")
+            number += 1
+        }
+        return url
     }
 
     /// A file name safe to write: no path separators, no leading dots.
@@ -126,6 +210,7 @@ final class MailQuickLook: NSObject, QLPreviewPanelDataSource {
         panel.dataSource = self
         panel.reloadData()
         panel.makeKeyAndOrderFront(nil)
+        PopoverCompanion.raise(panel)
     }
 
     nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { 1 }
@@ -1338,10 +1423,7 @@ final class MailWindowModel: ObservableObject {
     // MARK: - Attachments
 
     func save(_ attachment: MailAttachmentInfo) async {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = MailAttachmentFiles.safeFileName(attachment.name)
-        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = MailAttachmentFiles.askDestination(for: attachment.name) else { return }
         await whilePending(.attachment(attachment.id)) {
             do {
                 try await service.saveAttachment(attachment, to: url)
@@ -1379,12 +1461,9 @@ final class MailWindowModel: ObservableObject {
     func preview(_ attachment: MailAttachmentInfo) async {
         await whilePending(.attachment(attachment.id)) {
             do {
-                let directory = try MailAttachmentFiles.preparePreviewDirectory()
-                let url = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                let file = url.appendingPathComponent(MailAttachmentFiles.safeFileName(attachment.name))
-                try await service.saveAttachment(attachment, to: file)
-                MailAttachmentFiles.markQuarantined(file)
+                let file = try await MailAttachmentFiles.previewCopy(named: attachment.name, in: MailAttachmentFiles.previewDirectory) {
+                    try await service.saveAttachment(attachment, to: $0)
+                }
                 MailQuickLook.shared.show(file)
             } catch {
                 show(error)

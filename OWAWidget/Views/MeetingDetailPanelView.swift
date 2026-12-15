@@ -164,6 +164,14 @@ struct MeetingDetailContentView: View {
     /// worse, handing the text view a freshly built string resets the user's selection.
     @State private var bodyAttributed: NSAttributedString?
 
+    /// Grows when the user asks to load the details again.
+    @State private var detailsAttempt = 0
+
+    private struct DetailsRequest: Equatable {
+        let eventID: String
+        let attempt: Int
+    }
+
     enum DetailsLoadState: Equatable {
         case idle, loading, loaded(CalendarEventDetails), failed
     }
@@ -197,6 +205,9 @@ struct MeetingDetailContentView: View {
                     detailRow(systemImage: "person", text: organizer)
                 }
 
+                // Above the attendees: a long roster, once unfolded, would push the files away.
+                MeetingAttachmentsView(event: event, state: detailsState) { detailsAttempt += 1 }
+
                 MeetingAttendeesView(event: event, state: detailsState)
 
                 if let mail = MailService.current, mail.isAvailable {
@@ -210,10 +221,11 @@ struct MeetingDetailContentView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: event.id) {
+        .task(id: DetailsRequest(eventID: event.id, attempt: detailsAttempt)) {
             // The truncated preview is rendered right away and replaced by the full agenda once it
             // arrives, so the panel never sits empty while the request is in flight.
             detailsState = .loading
+            MeetingAttachmentsModel.shared.cardDidAppear(event)
             bodyAttributed = MeetingBodyRenderer.attributedBody(text: event.displayBody, html: nil)
             do {
                 let details = try await calendarService.loadDetails(for: event)
@@ -238,6 +250,7 @@ struct MeetingDetailContentView: View {
                 detailsState = .failed
             }
         }
+        .onDisappear { MeetingAttachmentsModel.shared.cardDidDisappear(event) }
     }
 
     private var loadedAttendees: [EventAttendee] {

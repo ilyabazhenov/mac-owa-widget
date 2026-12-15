@@ -211,6 +211,12 @@
 "meeting.allday.icon.a11y" = "События на весь день";
 "meeting.allday.pill.a11y" = "Событие на весь день: %@";
 
+"meeting.attachments.title" = "Вложения";
+"meeting.attachments.loading" = "Загрузка вложений…";
+"meeting.attachments.failed" = "Не удалось загрузить вложения.";
+"meeting.attachments.more" = "Ещё %d";
+"meeting.attachments.saveAll" = "Сохранить все…";
+"meeting.attachments.saveFailed" = "Не удалось сохранить «%@»";
 "meeting.attendees.title" = "Участники";
 "meeting.attendees.required" = "Обязательные";
 "meeting.attendees.optional" = "Необязательные";

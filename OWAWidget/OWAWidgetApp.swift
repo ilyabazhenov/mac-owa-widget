@@ -233,6 +233,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// a link that launches the app is not lost, and so SwiftUI does not answer it by opening a
     /// window of its own.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Copies of attachments a previous run left behind.
+        MailAttachmentFiles.sweepPreviews()
         NSAppleEventManager.shared().setEventHandler(
             self,
             andSelector: #selector(handleGetURL(_:withReply:)),

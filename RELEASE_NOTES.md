@@ -2,10 +2,12 @@
 
 ### RU
 
+- **Вложения встреч.** Файлы, приложенные к встрече, видны в её карточке: клик открывает быстрый просмотр, рядом кнопка «Сохранить». Просмотр и сохранение вложений из поповера больше не прячутся под ним.
 - **MCP: вложения встреч.** `get_event_details` показывает файлы, приложенные к встрече, а `get_mail_attachment` их скачивает (за «Давать скачивать вложения», доступ к почте не нужен); в списках у таких встреч `has_attachments`.
 
 ### EN
 
+- **Meeting attachments.** A meeting's card lists the files attached to it: a click opens Quick Look, with a "Save" button beside it. Previews and save dialogs opened from the popover no longer hide behind it.
 - **MCP: meeting attachments.** `get_event_details` lists the files attached to a meeting and `get_mail_attachment` downloads them (behind "Let assistants download attachments", no access to mail needed); lists mark such meetings with `has_attachments`.
 
 ## v1.0.66 - 2026-12-09
