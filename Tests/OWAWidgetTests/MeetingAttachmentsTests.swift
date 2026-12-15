@@ -61,11 +61,11 @@ final class MeetingAttachmentsSectionTests: XCTestCase {
         XCTAssertEqual(meeting().withDetails(details).detailedAttachments, [], "not asked again")
     }
 
-    func testFourFilesShowWholeFiveFold() {
-        let files = (1...5).map { file("\($0)", "\($0).pdf") }
-        XCTAssertEqual(MeetingAttachmentsSection.visible(Array(files.prefix(4)), expanded: false).count, 4)
-        XCTAssertEqual(MeetingAttachmentsSection.visible(files, expanded: false).count, 3)
-        XCTAssertEqual(MeetingAttachmentsSection.visible(files, expanded: true).count, 5)
+    func testThreeFilesShowWholeFourFold() {
+        let files = (1...4).map { file("\($0)", "\($0).pdf") }
+        XCTAssertEqual(MeetingAttachmentsSection.visible(Array(files.prefix(3)), expanded: false).count, 3)
+        XCTAssertEqual(MeetingAttachmentsSection.visible(files, expanded: false).count, 2)
+        XCTAssertEqual(MeetingAttachmentsSection.visible(files, expanded: true).count, 4)
     }
 }
 

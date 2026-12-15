@@ -172,8 +172,8 @@ enum MeetingAttachmentsSection: Equatable {
     case files([MailAttachmentInfo])
 
     /// More than this fold behind "N more", so the agenda stays in sight.
-    static let foldLimit = 4
-    static let foldedCount = 3
+    static let foldLimit = 3
+    static let foldedCount = 2
 
     /// A meeting Exchange did not flag shows nothing while it loads: most have no files, and a
     /// line that comes and goes would flicker in every card.
