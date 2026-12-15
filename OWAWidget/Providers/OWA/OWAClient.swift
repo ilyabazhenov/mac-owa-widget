@@ -987,7 +987,8 @@ actor OWAClient {
             attendees: OWACalendarEventAttendeesParser.attendees(fromJSONData: data),
             body: body?.text,
             bodyHTML: body?.html,
-            icalUID: OWACalendarEventUIDParser.icalUID(fromJSONData: data)
+            icalUID: OWACalendarEventUIDParser.icalUID(fromJSONData: data),
+            attachments: OWACalendarEventAttachmentsParser.attachments(fromJSONData: data)
         )
     }
 

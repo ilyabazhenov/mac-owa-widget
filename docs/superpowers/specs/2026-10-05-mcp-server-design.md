@@ -355,6 +355,7 @@
 - `attendees[]`: `name`, `email`, `kind` (`required` / `optional`), `response`;
 - `body` — полный текст описания (из HTML уже конвертированный в текст существующим кодом), обрезка до 8 000 символов с признаком `body_truncated`;
 - `details_source`: `cache` / `network` / `local` (EventKit).
+- `attachments[]` (2026-12-15): `name`, `type`, `size`, при включённом «Давать скачивать вложения» — `attachment_id` для `get_mail_attachment`; у вложенного письма — `attached_message: true` без id. Картинки из описания не перечисляются, без вложений поля нет. Список приходит в том же `GetCalendarEvent`. В `list_events` и остальных списках у такой встречи `has_attachments: true` (`HasAttachments` из `GetCalendarView`). Доступ к почте не нужен: `2026-10-17-mail-design.md`, «Вложения встреч».
 
 При `blocksSync` для невыгруженной встречи возвращаются поля из синка и `details_unavailable_reason`.
 

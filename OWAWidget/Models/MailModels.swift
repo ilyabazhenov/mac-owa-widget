@@ -288,7 +288,8 @@ enum MailSenderClassifier {
     }
 }
 
-struct MailAttachmentInfo: Identifiable, Hashable, Sendable {
+/// An attachment of an email or a meeting: Exchange describes and gives out both the same way.
+struct MailAttachmentInfo: Identifiable, Hashable, Sendable, Codable {
     let id: String
     let name: String
     let contentType: String

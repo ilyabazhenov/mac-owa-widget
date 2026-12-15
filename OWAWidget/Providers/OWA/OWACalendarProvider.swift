@@ -205,7 +205,8 @@ actor OWACalendarProvider: CalendarProvider {
             instanceKey: item.InstanceKey,
             icalUID: identity.icalUID,
             seriesID: identity.seriesID,
-            isRecurring: identity.isRecurring
+            isRecurring: identity.isRecurring,
+            hasAttachments: item.HasAttachments ?? false
         )
     }
 

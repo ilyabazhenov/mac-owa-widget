@@ -193,6 +193,11 @@ struct MailAgendaView: View {
                 }
                 .help(event.title)
                 Spacer(minLength: 2)
+                if event.showsAttachments {
+                    Image(systemName: "paperclip").font(.app(.footnote)).foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                        .help(localization.tr("a11y.meeting.has.attachments"))
+                }
                 if event.responseType == .notResponded, !event.isOrganizer, !past {
                     Image(systemName: "questionmark.circle").font(.app(.footnote)).foregroundStyle(.orange)
                         .padding(.top, 2)
@@ -208,6 +213,10 @@ struct MailAgendaView: View {
                     .foregroundStyle(live ? Color.accentColor : Color.secondary)
                     .help(url.host ?? localization.tr("mail.agenda.join"))
                 }
+            }
+            if expanded, event.showsAttachments {
+                MeetingAgendaAttachmentsView(event: event)
+                    .padding(.leading, 5)
             }
             if expanded, mail.isAvailable {
                 MeetingRelatedMailView(mail: mail, event: event, attendees: event.detailedAttendees ?? [])

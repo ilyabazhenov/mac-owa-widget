@@ -83,6 +83,9 @@ final class MCPCalendarTools {
     private var isRespondingToMeeting = false
     /// The mailbox, for `respond_to_meeting` with a `message_id`; nil without mail tools.
     weak var meetingMail: MCPMeetingMail?
+    /// `attachments` of get_event_details, with the ids get_mail_attachment takes: the mail tools
+    /// own both the ids and the files, so a meeting's are named and downloaded as an email's.
+    weak var attachmentNaming: MCPAttachmentNaming?
 
     init(
         calendarService: CalendarService,
@@ -556,7 +559,7 @@ final class MCPCalendarTools {
                     }
                     networkUsed += 1
                     switch await loadAttendeesAndBody(event) {
-                    case .available(let loaded, _, _):
+                    case .available(let loaded, _, _, _):
                         attendees = loaded
                     case .unavailable(let reason, let stop):
                         if stop {
@@ -663,8 +666,8 @@ final class MCPCalendarTools {
         result.merge(eventFields(event, context)) { _, new in new }
         result["join_url"] = .optional(event.joinURLForActions?.absoluteString)
 
-        switch await loadAttendeesAndBody(event) {
-        case .available(let attendees, let body, let source):
+        switch await loadAttendeesAndBody(event, withAttachments: true) {
+        case .available(let attendees, let body, let attachments, let source):
             let own = knownOwnAddress(event.accountID)
             result["attendees"] = .array(attendees.map { attendee in
                 var fields: [String: JSONValue] = [
@@ -680,6 +683,14 @@ final class MCPCalendarTools {
             })
             let text = (body ?? event.displayBody)?.trimmingCharacters(in: .whitespacesAndNewlines)
             setBody(text, into: &result)
+            if let attachments {
+                // The list itself is known now; `has_attachments` goes by it (see `showsAttachments`).
+                let visible = attachments.filter { !$0.isInline }
+                result["has_attachments"] = visible.isEmpty ? nil : true
+                if !visible.isEmpty, let attachmentNaming {
+                    result["attachments"] = attachmentNaming.meetingAttachmentsJSON(visible, accountID: event.accountID)
+                }
+            }
             result["details_source"] = .string(source)
             // The details just loaded may be the first to carry a one-off meeting's UID.
             if result["ical_uid"] == nil, let uid = calendarService.events.first(where: { $0.id == event.id })?.icalUID
@@ -1470,7 +1481,7 @@ final class MCPCalendarTools {
                 // Attendees decide between a cancellation and a plain delete, and the panel has to
                 // say who gets the cancellation: without the list nothing is asked.
                 switch await loadAttendeesAndBody(event) {
-                case .available(let attendees, _, _):
+                case .available(let attendees, _, _, _):
                     // The lookup also fills the cache `knownOwnAddress` reads, so it goes first.
                     ownDomain = await ownMailDomain(account, wait: Self.ownDomainWaitForCreate)
                     (recipients, unaddressed) = Self.cancellationRecipients(
@@ -1769,7 +1780,8 @@ final class MCPCalendarTools {
     // MARK: - Details loading
 
     private enum DetailsOutcome {
-        case available(attendees: [EventAttendee], body: String?, source: String)
+        /// `attachments`: `nil` when not known.
+        case available(attendees: [EventAttendee], body: String?, attachments: [MailAttachmentInfo]?, source: String)
         /// `stop`: no further detail requests should be attempted in this call.
         case unavailable(reason: String, stop: Bool)
     }
@@ -1841,7 +1853,7 @@ final class MCPCalendarTools {
                 guard attendeesNote == nil, loads < Self.matchAttendeeLoads, needsNetworkForAttendees(event) else { continue }
                 loads += 1
                 switch await loadAttendeesAndBody(event) {
-                case .available(let list, _, _):
+                case .available(let list, _, _, _):
                     attendees[event.id] = list
                 case .unavailable(let reason, let stop):
                     if stop { attendeesNote = reason }
@@ -1925,33 +1937,42 @@ final class MCPCalendarTools {
         return calendarService.accountType(for: event.accountID) == .owa
     }
 
-    private func loadAttendeesAndBody(_ event: CalendarEvent) async -> DetailsOutcome {
+    /// `withAttachments`: details without the attachment list (cached on disk by a version that
+    /// did not read it) are loaded again; the callers after attendees alone take them as they are.
+    private func loadAttendeesAndBody(_ event: CalendarEvent, withAttachments: Bool = false) async -> DetailsOutcome {
         if let attendees = event.detailedAttendees {
             let local = calendarService.accountType(for: event.accountID) == .eventKit
-            return .available(attendees: attendees, body: event.fullBody, source: local ? "local" : "cache")
+            if local || !withAttachments || event.detailedAttachments != nil {
+                return .available(attendees: attendees, body: event.fullBody, attachments: event.detailedAttachments, source: local ? "local" : "cache")
+            }
         }
         if let cached = detailsCache.entry(for: event) {
-            return .available(attendees: cached.attendees, body: cached.body, source: "cache")
+            return .available(attendees: cached.attendees, body: cached.body, attachments: cached.attachments, source: "cache")
+        }
+        /// Attendees and agenda already at hand stay in the answer; only the list is missing.
+        func giveUp(reason: String, stop: Bool) -> DetailsOutcome {
+            guard let attendees = event.detailedAttendees else { return .unavailable(reason: reason, stop: stop) }
+            return .available(attendees: attendees, body: event.fullBody, attachments: nil, source: "cache")
         }
         if let denial = accessGuard.permitRequest() {
-            return .unavailable(reason: denial.message, stop: true)
+            return giveUp(reason: denial.message, stop: true)
         }
         await accessGuard.acquireSlot()
         defer { accessGuard.releaseSlot() }
         do {
             let details = try await calendarService.loadDetails(for: event)
             detailsCache.store(details, for: event)
-            return .available(attendees: details.attendees, body: details.body, source: "network")
+            return .available(attendees: details.attendees, body: details.body, attachments: details.attachments, source: "network")
         } catch {
             accessGuard.report(error)
             if case CalendarProviderError.notSupported = error {
-                return .unavailable(reason: "This calendar does not provide meeting details.", stop: false)
+                return giveUp(reason: "This calendar does not provide meeting details.", stop: false)
             }
             if let reason = MCPAccessGuard.blockReason(calendarService.syncStatus) {
-                return .unavailable(reason: reason, stop: true)
+                return giveUp(reason: reason, stop: true)
             }
             MCPDebugLog.log("details request failed: \(error.localizedDescription)")
-            return .unavailable(reason: "Could not load meeting details: \(error.localizedDescription)", stop: false)
+            return giveUp(reason: "Could not load meeting details: \(error.localizedDescription)", stop: false)
         }
     }
 
@@ -2054,6 +2075,9 @@ final class MCPCalendarTools {
         }
         if event.isRecurring {
             fields["is_recurring"] = true
+        }
+        if event.showsAttachments {
+            fields["has_attachments"] = true
         }
         if !event.categories.isEmpty {
             fields["categories"] = Self.categoriesJSON(event)

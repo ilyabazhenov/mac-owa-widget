@@ -31,12 +31,19 @@ struct CalendarEventDetails: Sendable, Hashable {
     /// The meeting's iCalendar UID. Exchange's sync request returns it only for recurring
     /// meetings (as the series id), so for a one-off meeting this is the only source.
     let icalUID: String?
+    /// Files and messages attached to the meeting, pictures pasted into the agenda included
+    /// (`isInline`). `nil` when the calendar does not tell (EventKit, or no list in the answer).
+    let attachments: [MailAttachmentInfo]?
 
-    init(attendees: [EventAttendee], body: String? = nil, bodyHTML: String? = nil, icalUID: String? = nil) {
+    init(
+        attendees: [EventAttendee], body: String? = nil, bodyHTML: String? = nil, icalUID: String? = nil,
+        attachments: [MailAttachmentInfo]? = nil
+    ) {
         self.attendees = attendees
         self.body = body
         self.bodyHTML = bodyHTML
         self.icalUID = icalUID
+        self.attachments = attachments
     }
 }
 
@@ -79,6 +86,11 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
     /// Markup behind `fullBody`, used to render tables. In-memory only: it is not part of the
     /// Codable representation, so the on-disk cache stays small.
     let fullBodyHTML: String?
+    /// Exchange says the meeting has attachments; `false` when the calendar does not tell.
+    let hasAttachments: Bool
+    /// Lazily loaded with the details. `nil` = not known yet, also for details cached on disk by
+    /// a version that did not read attachments; `[]` = none.
+    let detailedAttachments: [MailAttachmentInfo]?
 
     init(
         id: String,
@@ -105,7 +117,9 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         isRecurring: Bool = false,
         detailedAttendees: [EventAttendee]? = nil,
         fullBody: String? = nil,
-        fullBodyHTML: String? = nil
+        fullBodyHTML: String? = nil,
+        hasAttachments: Bool = false,
+        detailedAttachments: [MailAttachmentInfo]? = nil
     ) {
         self.id = id
         self.title = title
@@ -132,6 +146,8 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         self.detailedAttendees = detailedAttendees
         self.fullBody = fullBody
         self.fullBodyHTML = fullBodyHTML
+        self.hasAttachments = hasAttachments
+        self.detailedAttachments = detailedAttachments
     }
 
     init(from decoder: Decoder) throws {
@@ -161,6 +177,8 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         detailedAttendees = try c.decodeIfPresent([EventAttendee].self, forKey: .detailedAttendees)
         fullBody = try c.decodeIfPresent(String.self, forKey: .fullBody)
         fullBodyHTML = nil
+        hasAttachments = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) ?? false
+        detailedAttachments = try c.decodeIfPresent([MailAttachmentInfo].self, forKey: .detailedAttachments)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -189,6 +207,8 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         try c.encode(isRecurring, forKey: .isRecurring)
         try c.encodeIfPresent(detailedAttendees, forKey: .detailedAttendees)
         try c.encodeIfPresent(fullBody, forKey: .fullBody)
+        try c.encode(hasAttachments, forKey: .hasAttachments)
+        try c.encodeIfPresent(detailedAttachments, forKey: .detailedAttachments)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -196,7 +216,7 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         case isAllDay, organizer, attendees, accountID
         case isCancelled, isOrganizer, categories, categoryColors, responseType, changeKey, instanceKey
         case icalUID, seriesID, isRecurring
-        case detailedAttendees, fullBody
+        case detailedAttendees, fullBody, hasAttachments, detailedAttachments
     }
 
     func withResponseType(_ type: MeetingResponseType) -> CalendarEvent {
@@ -209,7 +229,8 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
             categories: categories, categoryColors: categoryColors, responseType: type, changeKey: changeKey,
             instanceKey: instanceKey, icalUID: icalUID, seriesID: seriesID, isRecurring: isRecurring,
             detailedAttendees: detailedAttendees,
-            fullBody: fullBody, fullBodyHTML: fullBodyHTML
+            fullBody: fullBody, fullBodyHTML: fullBodyHTML,
+            hasAttachments: hasAttachments, detailedAttachments: detailedAttachments
         )
     }
 
@@ -226,7 +247,11 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
             instanceKey: instanceKey, icalUID: details.icalUID ?? icalUID, seriesID: seriesID,
             isRecurring: isRecurring, detailedAttendees: details.attendees,
             fullBody: details.body ?? fullBody,
-            fullBodyHTML: details.bodyHTML ?? fullBodyHTML
+            fullBodyHTML: details.bodyHTML ?? fullBodyHTML,
+            hasAttachments: hasAttachments,
+            // Loaded is loaded: a calendar that tells nothing of attachments is not asked again,
+            // unless it flagged the meeting and the list is what is missing.
+            detailedAttachments: details.attachments ?? detailedAttachments ?? (hasAttachments ? nil : [])
         )
     }
 
@@ -255,6 +280,12 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
     }
 
     var hasJoinURL: Bool { joinURL != nil }
+
+    /// Something to open besides the pictures of the agenda: by the loaded list once it is
+    /// known, by Exchange's flag until then.
+    var showsAttachments: Bool {
+        detailedAttachments.map { $0.contains { !$0.isInline } } ?? hasAttachments
+    }
 
     /// Effective cancellation handles both explicit flag and subject prefixes from legacy/cached payloads.
     var isEffectivelyCancelled: Bool {

@@ -1234,9 +1234,12 @@ final class CalendarService: ObservableObject {
     /// already loaded, so re-opening the same meeting performs no network request until the next
     /// sync replaces the event.
     func loadDetails(for event: CalendarEvent) async throws -> CalendarEventDetails {
-        if let cached = events.first(where: { $0.id == event.id }), let attendees = cached.detailedAttendees {
+        if let cached = events.first(where: { $0.id == event.id }), let attendees = cached.detailedAttendees,
+           // Details cached by a version that did not read attachments: load them once more.
+           cached.detailedAttachments != nil || accountType(for: cached.accountID) != .owa {
             return CalendarEventDetails(
-                attendees: attendees, body: cached.fullBody, bodyHTML: cached.fullBodyHTML, icalUID: cached.icalUID
+                attendees: attendees, body: cached.fullBody, bodyHTML: cached.fullBodyHTML, icalUID: cached.icalUID,
+                attachments: cached.detailedAttachments
             )
         }
         guard let provider = providers.first(where: { $0.account.id == event.accountID }) else {
@@ -1247,6 +1250,23 @@ final class CalendarService: ObservableObject {
             events[idx] = events[idx].withDetails(details)
         }
         return details
+    }
+
+    /// Downloads a file attached to a meeting into `destination`, replacing a file there. Goes
+    /// through the meeting's own account and does not need mail to be on: the file belongs to
+    /// the calendar the user already sees. An attached message cannot be downloaded.
+    func saveAttachment(_ info: MailAttachmentInfo, of event: CalendarEvent, to destination: URL) async throws {
+        guard !info.isItemAttachment, let provider = mailProvider(accountID: event.accountID) else {
+            throw MailError.notSupported
+        }
+        // A rejected password (AD lockout risk) or an untrusted certificate stops every request.
+        guard !syncStatus.blocksSync else { throw MailError.blocked(MailService.blockedMessage) }
+        do {
+            try await provider.mailAttachmentFile(id: info.id, to: destination)
+        } catch {
+            reportExternalRequestFailure(error, context: "meeting.attachment")
+            throw error
+        }
     }
 
     /// Records an answer on its way to Exchange; returns the token that confirms or drops it.

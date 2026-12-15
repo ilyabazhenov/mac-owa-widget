@@ -24,7 +24,8 @@ struct MCPClientApprovalRequest: Equatable, Sendable {
     var canOrganizeMail = false
     /// With `forMail`: the client may also move and flag conversations (`move_mail`, `set_mail_flag`).
     var canArrangeMail = false
-    /// With `forMail`: the client may also download attachments (`get_mail_attachment`).
+    /// Downloading attachments is switched on (`get_mail_attachment`): a meeting's files go with
+    /// the calendar, an email's with `forMail`; the panel says which.
     var canDownloadAttachments = false
 }
 

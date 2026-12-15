@@ -59,4 +59,26 @@ final class CalendarEventCodableTests: XCTestCase {
         XCTAssertTrue(event.isEffectivelyCancelled)
         XCTAssertNil(event.joinURLForActions)
     }
+
+    /// Attachments survive the disk cache; an event saved before they were read decodes as
+    /// "not known", so its details are loaded again.
+    func testAttachmentsRoundTripAndLegacyPayload() throws {
+        let file = MailAttachmentInfo(id: "A", name: "a.pdf", contentType: "application/pdf", size: 1, isInline: false, contentID: nil, isItemAttachment: false)
+        let event = CalendarEvent(
+            id: "e", title: "T", startDate: Date(timeIntervalSince1970: 0), endDate: Date(timeIntervalSince1970: 60), location: nil,
+            bodyPreview: nil, joinURL: nil, platform: .generic, isAllDay: false, organizer: nil, accountID: UUID(),
+            hasAttachments: true, detailedAttachments: [file]
+        )
+        let data = try JSONEncoder().encode(event)
+        let decoded = try JSONDecoder().decode(CalendarEvent.self, from: data)
+        XCTAssertEqual(decoded.detailedAttachments, [file])
+        XCTAssertTrue(decoded.hasAttachments)
+
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["hasAttachments"] = nil
+        object["detailedAttachments"] = nil
+        let legacy = try JSONDecoder().decode(CalendarEvent.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(legacy.detailedAttachments)
+        XCTAssertFalse(legacy.hasAttachments)
+    }
 }

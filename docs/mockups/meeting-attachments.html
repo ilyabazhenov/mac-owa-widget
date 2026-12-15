@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Meeting attachments: all states</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+body{width:1560px;background:#dcdce1}
+html.dark body{background:#141416}
+html,body{overflow:visible}
+.board{padding:32px 36px 40px;display:flex;flex-direction:column;gap:34px}
+.board h1{font-size:20px;font-weight:600}
+.lead{font-size:13px;color:var(--fg2);margin-top:4px;max-width:900px;line-height:1.45}
+.sec-h{font-size:15px;font-weight:600;margin-bottom:4px}
+.sec-n{font-size:12px;color:var(--fg2);margin-bottom:14px;max-width:1000px;line-height:1.45}
+.grid{display:flex;flex-wrap:wrap;gap:26px 28px;align-items:flex-start}
+.cell{display:flex;flex-direction:column;gap:8px}
+.cap{font-size:12px;font-weight:600}
+.cap small{display:block;font-size:11px;font-weight:400;color:var(--fg2);margin-top:2px;max-width:440px;line-height:1.4}
+.rec{font-size:10px;font-weight:600;color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);padding:1px 6px;border-radius:4px;margin-left:4px}
+
+/* detail card, as drawn over the popover */
+.card{width:456px;border-radius:14px;background:var(--win);overflow:hidden;
+  box-shadow:0 6px 14px rgba(0,0,0,.16),inset 0 0 0 1px color-mix(in srgb,var(--sep) 35%,transparent),0 0 0 1px rgba(255,255,255,.06)}
+.card-head{height:48px;padding:0 12px;gap:10px}
+.xbtn{width:28px;height:28px;border-radius:50%;background:var(--ctl);display:grid;place-items:center;flex:none}
+.card-body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:12px}
+.drow{gap:6px;font-size:12px;color:var(--fg2)}
+.drow .i{width:16px;display:inline-flex;justify-content:center;flex:none}
+.agenda{font-size:12px;color:var(--fg2);line-height:1.45}
+
+/* attachments */
+.atts{display:flex;flex-direction:column;gap:1px;margin:2px 0 0 16px}
+.ar{display:flex;align-items:center;gap:7px;height:26px;padding:0 4px 0 6px;border-radius:6px;font-size:12px;color:var(--fg)}
+.ar.hov{background:color-mix(in srgb,var(--fg) 6%,transparent)}
+.ar .nm{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ar .sz{font-size:10px;color:var(--fg2);flex:none}
+.ar .acts{display:flex;gap:2px;margin-left:auto;flex:none}
+.ar .ab{width:22px;height:20px;border-radius:5px;display:grid;place-items:center}
+.ar .ab.on{background:color-mix(in srgb,var(--fg) 10%,transparent)}
+.more{font-size:11px;color:var(--accent);padding:3px 6px}
+.err{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--fg2);padding:1px 6px 3px 27px}
+.err a{color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 0 22px}
+.chip3{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;font-size:12px;color:var(--fg);
+  box-shadow:inset 0 0 0 1px var(--sep);background:color-mix(in srgb,var(--fg) 4%,transparent)}
+.chip3 .sz{font-size:10px;color:var(--fg2)}
+.menu{position:absolute;min-width:190px;border-radius:7px;padding:5px;font-size:13px;z-index:3;
+  background:color-mix(in srgb,var(--ctl) 92%,var(--win));box-shadow:0 10px 26px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.2)}
+html.dark .menu{background:#2e2e31;box-shadow:0 10px 26px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.18)}
+.mi{padding:3px 10px;border-radius:4px;white-space:nowrap}
+.mi.hl{background:var(--accent);color:#fff}
+.msep{height:1px;background:var(--sep);margin:5px 8px}
+
+/* Quick Look */
+.ql{width:456px;border-radius:10px;background:var(--win);box-shadow:var(--shadow);overflow:hidden}
+.ql-h{height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;font-weight:600}
+.ql-b{height:200px;background:color-mix(in srgb,var(--fg) 7%,transparent);display:grid;place-items:center}
+.page{width:250px;height:165px;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25);padding:16px;display:flex;flex-direction:column;gap:7px}
+.page i{display:block;height:6px;border-radius:2px;background:#d9d9de}
+
+.strip{width:456px;border-radius:10px;background:var(--win);box-shadow:var(--shadow);position:relative;overflow:hidden}
+.ag{width:300px;border-radius:10px;background:var(--win);box-shadow:var(--shadow);padding:10px;display:flex;flex-direction:column;gap:3px}
+.ag-r{display:flex;gap:6px;padding:4px 6px;border-radius:7px;font-size:12px}
+.ag-r .bar{width:3px;border-radius:1.5px;flex:none}
+.ag-r .tm{font-size:11px;text-align:right;font-variant-numeric:tabular-nums;flex:none}
+.ag-r .tm div{font-size:10px;color:var(--fg2)}
+</style>
+</head><body><div id="s"></div>
+<script src="mock.js"></script>
+<script>
+P.clip = '<path d="m20.5 11.5-8.6 8.6a5.4 5.4 0 0 1-7.6-7.6l8.9-8.9a3.6 3.6 0 0 1 5.1 5.1l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6l8-8"/>';
+P.doc = '<path d="M14 2.5H6.5A1.5 1.5 0 0 0 5 4v16a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 20V7.5Z"/><path d="M14 2.5v5h5"/>';
+P.eye = '<path d="M1.8 12S5.5 5 12 5s10.2 7 10.2 7-3.7 7-10.2 7S1.8 12 1.8 12Z"/><circle cx="12" cy="12" r="3"/>';
+P.down = '<circle cx="12" cy="12" r="9.5"/><path d="M12 7v9M8.2 12.4 12 16.2l3.8-3.8"/>';
+P.out = '<path d="M11 4.5H5.5A1.5 1.5 0 0 0 4 6v12.5A1.5 1.5 0 0 0 5.500 20H18a1.500 1.500 0 0 0 1.500-1.500V13"/><path d="M14.500 3.500h6v6M20.500 3.500 11 13"/>';
+P.alert = '<circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.500M12 16.500h.01"/>';
+
+const spin = (s = 12) => `<svg class="ico" width="${s}" height="${s}" viewBox="0 0 24 24">${[...Array(8)].map((_, i) =>
+  `<path d="M12 2.5v5" stroke="var(--fg)" stroke-width="2.6" stroke-linecap="round" opacity="${(0.25 + i * 0.1).toFixed(2)}" transform="rotate(${i * 45} 12 12)"/>`).join('')}</svg>`;
+
+const FILES = {
+  pdf: { n: 'Онбординг v3 — сценарий.pdf', z: '1,8 МБ' },
+  xls: { n: 'Метрики воронки за третий квартал, сводная.xlsx', z: '46 КБ' },
+  ppt: { n: 'Прототип, экраны 1–6.pptx', z: '12,4 МБ' },
+  doc: { n: 'Вопросы к исследованию.docx', z: '31 КБ' },
+  png: { n: 'Карта экранов.png', z: '820 КБ' },
+  msg: { n: 'RE: Комментарии юристов', z: '18 КБ', mail: true },
+};
+const ab = (ic, on) => `<span class="ab${on ? ' on' : ''}">${icon(ic, 13, 'var(--fg2)')}</span>`;
+
+function row(f, o = {}) {
+  const acts = o.busy ? `<span class="ab">${spin()}</span>`
+    : f.mail ? ab('out', o.hov)
+    : o.hov ? ab('eye', o.hov === 'eye') + ab('down', o.hov === 'down') : '';
+  return `<div class="ar${o.hov ? ' hov' : ''}">${icon(f.mail ? 'envelope' : 'doc', 13, 'var(--fg2)')}<span class="nm">${f.n}</span><span class="sz">${f.z}</span><span class="acts">${acts}</span></div>${
+    o.err ? `<div class="err">${icon('alert', 11, C.orange, 2.4)}<span>${o.err}</span><a>Повторить</a></div>` : ''}`;
+}
+const head = (n, extra = '') => `<div class="row drow" style="font-weight:500"><span class="i">${icon('clip', 12, 'var(--fg2)')}</span>Вложения <span class="ter">${n}</span>${extra}</div>`;
+const list = (rows, n, more) => `<div>${head(n)}<div class="atts">${rows}${more ? `<div class="more">${more}</div>` : ''}</div></div>`;
+const status = (html) => `<div class="row drow"><span class="i">${icon('clip', 12, 'var(--fg2)')}</span>${html}</div>`;
+
+function card(attachments, { people = 12 } = {}) {
+  const col = C.zoom;
+  return `<div class="card">
+    <div class="row card-head"><span class="xbtn">${icon('xmark', 11, 'var(--fg)', 2.8)}</span>
+      <span class="col" style="gap:1px;min-width:0"><span style="font-size:13px;font-weight:600" class="nowrap">Дизайн-ревью: новый онбординг</span>
+      <span class="sec" style="font-size:11px;font-weight:500">11:00–11:45</span></span><span class="spacer"></span>${platformIcon('zoom', 13)}</div>
+    <div class="divider"></div>
+    <div class="card-body">
+      <div class="row" style="gap:10px"><span class="join-btn" style="background:${col};padding:7px 12px;border-radius:8px;gap:5px;--jc:${col}">${icon('joinCircle', 12, '#fff')}Подключиться</span>
+        <span class="row sec" style="gap:5px;font-size:12px">${icon('copy', 12, 'var(--fg2)')}Скопировать ссылку</span></div>
+      <div class="col" style="gap:8px">
+        <div class="row drow"><span class="i">${icon('clock', 12, 'var(--fg2)')}</span>вторник, 6 октября</div>
+        <div class="row drow"><span class="i">${icon('person', 12, 'var(--fg2)')}</span>${PEOPLE.irina}</div>
+        ${attachments}
+        <div class="row drow" style="font-weight:500"><span class="i">${icon('people', 12, 'var(--fg2)')}</span>${people === null ? 'Не удалось загрузить участников' : people ? `Участники <span class="ter">${people}</span>${icon('chevR', 9, 'var(--fg3)', 3)}` : `${spin(10)}Загрузка участников…`}</div>
+      </div>
+      <div class="divider"></div>
+      <div class="agenda">Цель встречи — утвердить новый сценарий онбординга перед передачей в разработку. Материалы во вложении.</div>
+    </div></div>`;
+}
+const cell = (n, t, d, html) => `<div class="cell"><div class="cap">${n}. ${t}<small>${d}</small></div>${html}</div>`;
+
+const F = FILES;
+const menu = `<div style="position:relative">${card(list(row(F.pdf, { hov: 'none' }) + row(F.xls), 2))}
+  <div class="menu" style="left:210px;top:196px"><div class="mi hl">Быстрый просмотр</div><div class="mi">Сохранить…</div><div class="msep"></div><div class="mi">Сохранить все…</div></div></div>`;
+const ql = `<div class="ql"><div class="ql-h">${icon('xmark', 10, 'var(--fg2)', 2.8)}<span class="nowrap">Онбординг v3 — сценарий.pdf</span><span class="spacer"></span><span class="btn" style="font-size:11px;font-weight:400">Открыть в «Просмотр»</span></div>
+  <div class="ql-b"><div class="page"><i style="width:60%;height:10px;background:#b9b9c2"></i><i></i><i></i><i style="width:85%"></i><i></i><i style="width:40%"></i></div></div></div>`;
+
+const cards = [
+  cell('1.1', 'Несколько файлов', 'Клик по строке — быстрый просмотр. Кнопки «Просмотр» и «Сохранить» видны под курсором, место под них есть всегда.', card(list(row(F.pdf, { hov: 'eye' }) + row(F.xls) + row(F.ppt), 3))),
+  cell('1.2', 'Быстрый просмотр', 'Системное окно, то же, что у писем. Из него файл открывается в своей программе.', ql),
+  cell('1.3', 'Больше четырёх файлов', 'Показаны три, остальные — по нажатию, чтобы повестка оставалась на виду.', card(list(row(F.pdf) + row(F.xls) + row(F.ppt), 5, 'Ещё 2'))),
+  cell('1.4', 'Файл скачивается', 'Крутилка вместо кнопок; остальные файлы доступны. Повторный клик второй загрузки не начинает.', card(list(row(F.pdf) + row(F.ppt, { busy: true }), 2))),
+  cell('1.5', 'Не скачался', 'Ошибка под своим файлом, а не на всю карточку.', card(list(row(F.pdf, { err: 'Нет связи с сервером.' }) + row(F.xls), 2))),
+  cell('1.6', 'Меню по правой кнопке', '«Сохранить все…» — только когда файлов два и больше.', menu),
+  cell('1.7', 'Вложенное письмо', 'Внутри приложения его не открыть: кнопка ведёт на встречу в OWA.', card(list(row(F.pdf) + row(F.msg, { hov: 'out' }), 2))),
+  cell('1.8', 'Список ещё грузится', 'Строка есть, только если календарь уже сказал, что файлы приложены. У встреч без файлов ничего не мигает.', card(status(`${spin(10)}Загрузка вложений…`), { people: 0 })),
+  cell('1.9', 'Список не загрузился', 'Участники и вложения приходят одним запросом, поэтому «Повторить» загружает и те, и другие.', card(status(`Не удалось загрузить вложения. <span style="color:var(--accent)">Повторить</span>`), { people: null })),
+].join('');
+
+const chip = (f) => `<span class="chip3">${icon('doc', 18, 'var(--fg2)', 1.6)}<span class="col"><span class="nowrap" style="max-width:150px">${f.n}</span><span class="sz">${f.z}</span></span>${icon('eye', 13, 'var(--fg2)')}${icon('down', 13, 'var(--fg2)')}</span>`;
+const variants = [
+  cell('А', 'Строки <span class="rec">рекомендую</span>', 'Три файла — 80 pt. Имя видно почти целиком.', card(list(row(F.pdf) + row(F.xls) + row(F.ppt), 3))),
+  cell('Б', 'Плашки, как в письме', 'Три файла — 128 pt из 400 pt высоты карточки; длинные имена режутся.', card(`<div>${head(3)}<div class="chips">${chip(F.pdf)}${chip(F.xls)}${chip(F.ppt)}</div></div>`)),
+].join('');
+
+// ---------- paperclip in lists ----------
+const blk = (m, top, h, clip, left = 78, w = 366, compact) => { const col = C[m.p];
+  return `<div class="blk${compact ? ' compact' : ''}" style="--c:${col};left:${left}px;top:${top}px;width:${w}px;height:${h}px;background:${a(col, .13)};box-shadow:inset 0 0 0 1px ${a(col, .28)}">
+    <div class="t" style="padding-right:${compact ? 18 : 40}px">${m.t}</div><div class="row m"><b>${m.s}–${m.e}</b>${clip ? icon('clip', compact ? 8 : 9, 'var(--fg2)', 2.4) : ''}${compact ? '' : `<span>· ${m.org || PEOPLE.maria}</span>`}</div>
+    <div class="acts"><span style="--jc:${DARK ? '#1e1e20' : '#fff'}">${icon('joinCircle', compact ? 13 : 14, col)}</span></div></div>`; };
+const tl = `<div class="strip" style="height:134px"><div class="tl-hour" style="top:10px">11:00</div><div class="tl-line" style="top:4px"></div><div class="tl-hour" style="top:70px">12:00</div><div class="tl-line" style="top:64px"></div>
+  ${blk(DAY_MEETINGS[3], 4, 45, true)}${blk(DAY_MEETINGS[4], 64, 30, false, 78, 183, true)}${blk(DAY_MEETINGS[5], 64, 60, true, 261, 183, true)}</div>`;
+const sr = (m, clip) => { const col = C[m.p]; return `<div class="row mrow"><span class="time"><div class="s">${m.s}</div><div class="e">${m.e}</div></span><span class="bar" style="background:${a(col, .7)}"></span>
+  <span class="col" style="min-width:0"><span class="ttl nowrap">${m.t}</span><span class="org">${m.org || PEOPLE.maria}</span></span><span class="spacer"></span><span class="row cl">${clip ? icon('clip', 12, 'var(--fg2)') : ''}${platformIcon(m.p, 14)}${icon('copy', 12, 'var(--fg2)')}<span style="--jc:${DARK ? '#1e1e20' : '#fff'}">${icon('joinCircle', 17, col)}</span></span></div>`; };
+const search = `<div class="strip">${sr(DAY_MEETINGS[3], true)}<div class="divider"></div>${sr(DAY_MEETINGS[8], false)}</div>`;
+const agr = (m, o = {}) => `<div class="ag-r" style="${o.open ? `background:${a(C.accent, .08)}` : ''}"><span class="bar" style="background:${C.green}"></span><span class="tm">${m.s}<div>${m.e}</div></span>
+  <span class="col" style="min-width:0;flex:1"><span class="row" style="gap:4px"><span class="nowrap" style="font-weight:500">${m.t}</span>${o.clip ? icon('clip', 10, 'var(--fg2)') : ''}<span class="spacer"></span>${icon('video', 11, 'var(--fg2)')}</span><span class="sec" style="font-size:10px">${m.org}</span>
+  ${o.open ? `<div class="atts" style="margin:4px 0 0 -6px">${row(F.pdf, { hov: 'eye' })}${row(F.xls)}</div>` : ''}</span></div>`;
+const ag = `<div class="ag"><div style="font-size:11px;font-weight:600;color:var(--fg2);padding:0 6px 3px">Сегодня, вт, 6 октября</div>${agr(DAY_MEETINGS[0])}${agr(DAY_MEETINGS[3], { open: true, clip: true })}${agr(DAY_MEETINGS[6], { clip: true })}</div>`;
+const marks = [
+  cell('3.1', 'Таймлайн', 'Скрепка после времени, в узкой колонке тоже.', tl),
+  cell('3.2', 'Поиск', 'Скрепка перед значком платформы.', search),
+  cell('3.3', 'Повестка в окне почты', 'Развёрнутая встреча показывает те же строки.', ag),
+].join('');
+
+document.getElementById('s').innerHTML = `<div class="board">
+  <div><h1>Вложения встречи: все состояния</h1>
+    <div class="lead">Файлы, приложенные к встрече Exchange, открываются и сохраняются прямо из карточки. Окно почты и её настройка для этого не нужны. Имена и файлы вымышлены, 1 pt = 1 px.</div></div>
+  <div><div class="sec-h">1. Карточка встречи</div><div class="sec-n">Раздел «Вложения» — под организатором и над участниками: развёрнутый список на двести человек не уводит файлы вниз.</div><div class="grid">${cards}</div></div>
+  <div><div class="sec-h">2. Два вида списка</div><div class="sec-n">Отличаются только высотой и тем, сколько имени видно.</div><div class="grid">${variants}</div></div>
+  <div><div class="sec-h">3. Признак в списках</div><div class="sec-n">Скрепка видна до открытия карточки; Exchange присылает её вместе с календарём, без лишних запросов.</div><div class="grid">${marks}</div></div>
+</div>`;
+</script>
+</body></html>
