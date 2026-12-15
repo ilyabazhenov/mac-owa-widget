@@ -7,6 +7,8 @@ struct MeetingAttachmentsView: View {
     let event: CalendarEvent
     /// Owned by `MeetingDetailContentView`: files, attendees and the agenda share one request.
     let state: MeetingDetailContentView.DetailsLoadState
+    /// The narrow agenda column: the files alone, without the titled line over them.
+    var isCompact = false
     let onRetry: () -> Void
 
     @EnvironmentObject private var localization: LocalizationService
@@ -39,15 +41,18 @@ struct MeetingAttachmentsView: View {
     private func list(_ files: [MailAttachmentInfo]) -> some View {
         let visible = MeetingAttachmentsSection.visible(files, expanded: isExpanded)
         return VStack(alignment: .leading, spacing: 2) {
-            header {
-                Text(localization.tr("meeting.attachments.title")).fontWeight(.medium)
-                Text("\(files.count)").foregroundStyle(.tertiary)
+            if !isCompact {
+                header {
+                    Text(localization.tr("meeting.attachments.title")).fontWeight(.medium)
+                    Text("\(files.count)").foregroundStyle(.tertiary)
+                }
             }
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(visible) { file in
                     MeetingAttachmentRow(
                         attachment: file,
                         isPending: model.pending.contains(file.id),
+                        isCompact: isCompact,
                         failure: model.failures[file.id],
                         owaURL: file.isItemAttachment ? owaURL : nil,
                         onPreview: { preview(file) },
@@ -65,7 +70,7 @@ struct MeetingAttachmentsView: View {
                 }
             }
             // The files' icons line up with the text of the rows above.
-            .padding(.leading, 16)
+            .padding(.leading, isCompact ? 0 : 16)
         }
     }
 
@@ -122,9 +127,39 @@ struct MeetingAttachmentsView: View {
     }
 }
 
+/// The files of a meeting unfolded in the mail window's agenda. The agenda has no other use for
+/// the details, so they load here, and only for a meeting that has files.
+struct MeetingAgendaAttachmentsView: View {
+    let event: CalendarEvent
+
+    @EnvironmentObject private var calendarService: CalendarService
+    @State private var state: MeetingDetailContentView.DetailsLoadState = .idle
+    @State private var attempt = 0
+
+    var body: some View {
+        MeetingAttachmentsView(event: event, state: state, isCompact: true) { attempt += 1 }
+            .task(id: attempt) {
+                state = .loading
+                do {
+                    let details = try await calendarService.loadDetails(for: event)
+                    guard !Task.isCancelled else { return }
+                    state = .loaded(details)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    state = .failed
+                }
+            }
+            .onAppear { MeetingAttachmentsModel.shared.cardDidAppear(event, in: .mailAgenda) }
+            .onDisappear { MeetingAttachmentsModel.shared.cardDidDisappear(event, in: .mailAgenda) }
+    }
+}
+
 private struct MeetingAttachmentRow: View {
     let attachment: MailAttachmentInfo
     let isPending: Bool
+    /// A narrow column: the name takes two lines, and the preview button goes, since a click on
+    /// the row does the same. Files of one meeting often share the start and end of their names.
+    let isCompact: Bool
     let failure: MeetingAttachmentsModel.Failure?
     /// Where an attached message opens; `nil` for files.
     let owaURL: URL?
@@ -145,7 +180,7 @@ private struct MeetingAttachmentRow: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 14)
                         Text(attachment.name)
-                            .lineLimit(1)
+                            .lineLimit(isCompact ? 2 : 1)
                             // The middle goes, so the extension stays in sight.
                             .truncationMode(.middle)
                         Text(MailPresentation.byteCount(attachment.size))
@@ -162,8 +197,9 @@ private struct MeetingAttachmentRow: View {
                 .accessibilityHint(localization.tr(attachment.isItemAttachment ? "mail.action.openInOWA" : "mail.attachment.preview"))
                 trailing
             }
-            .font(.app(.body))
+            .font(.app(isCompact ? .footnote : .body))
             .padding(.horizontal, 6)
+            .padding(.vertical, isCompact ? 2 : 0)
             .frame(minHeight: 26)
             .background(RoundedRectangle(cornerRadius: 6).fill(MailHover.fill(hovered: isHovering, pressed: false)))
             .onHover { isHovering = $0 }
@@ -192,7 +228,7 @@ private struct MeetingAttachmentRow: View {
         if isPending {
             ProgressView()
                 .controlSize(.small)
-                .frame(width: 48)
+                .frame(width: isCompact ? 24 : 48)
                 .help(localization.tr("mail.attachment.downloading"))
         } else if attachment.isItemAttachment {
             if owaURL != nil {
@@ -202,7 +238,7 @@ private struct MeetingAttachmentRow: View {
             // Faded rather than removed, so the name keeps its width under the pointer, and
             // VoiceOver reaches the buttons without hovering.
             HStack(spacing: 2) {
-                button("eye", "mail.attachment.preview", action: onPreview)
+                if !isCompact { button("eye", "mail.attachment.preview", action: onPreview) }
                 button("arrow.down.circle", "mail.attachment.save", action: onSave)
             }
             .opacity(isHovering ? 1 : 0)

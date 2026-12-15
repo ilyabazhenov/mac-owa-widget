@@ -55,12 +55,29 @@ struct MeetingRowView: View {
 
             // Platform icon + Join button
             HStack(spacing: 6) {
+                if event.isHappeningNow && !compact {
+                    Text(localization.tr("meeting.now"))
+                        .font(.app(.micro, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.orange)
+                        .clipShape(Capsule())
+                }
+
                 if event.responseType == .notResponded {
                     Image(systemName: "questionmark.circle")
                         .font(.app(compact ? .footnote : .body))
                         .foregroundStyle(.secondary)
                         .help(localization.tr("meeting.rsvp.pending.help"))
                         .accessibilityLabel(localization.tr("a11y.meeting.rsvp.pending"))
+                }
+
+                if event.showsAttachments {
+                    Image(systemName: "paperclip")
+                        .font(.app(compact ? .footnote : .body))
+                        .foregroundStyle(.secondary)
+                        .help(localization.tr("a11y.meeting.has.attachments"))
                 }
 
                 if event.platform != .generic {
@@ -119,18 +136,6 @@ struct MeetingRowView: View {
         .background(rowBackground)
         .opacity(isPast ? 0.5 : 1)
         .contentShape(Rectangle())
-        .overlay(alignment: .trailing) {
-            if event.isHappeningNow && !compact {
-                Text(localization.tr("meeting.now"))
-                    .font(.app(.micro, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.orange)
-                    .clipShape(Capsule())
-                    .padding(.trailing, joinTrailingInset)
-            }
-        }
         .meetingCopyContextMenu(event, localization: localization)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(a11yEventSummary)
@@ -154,6 +159,9 @@ struct MeetingRowView: View {
         if event.joinURLForActions != nil {
             parts.append(localization.tr("a11y.meeting.has.join"))
         }
+        if event.showsAttachments {
+            parts.append(localization.tr("a11y.meeting.has.attachments"))
+        }
         if event.isEffectivelyCancelled {
             parts.append(localization.tr("meeting.status.cancelled"))
         }
@@ -164,11 +172,6 @@ struct MeetingRowView: View {
     }
 
     /// Trailing inset for the "now" badge so it clears the join cluster.
-    private var joinTrailingInset: CGFloat {
-        guard event.joinURLForActions != nil else { return 14 }
-        return iconOnlyJoin ? 64 : 90
-    }
-
     private var rowBackground: Color {
         if event.isEffectivelyCancelled {
             return Color.secondary.opacity(0.06)

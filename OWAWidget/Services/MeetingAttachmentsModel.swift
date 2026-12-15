@@ -15,14 +15,18 @@ final class MeetingAttachmentsModel: ObservableObject {
         enum Action { case preview, save }
         let action: Action
         let message: String
+        let eventID: String
     }
 
     /// Attachments being downloaded, by id.
     @Published private(set) var pending: Set<String> = []
     /// What went wrong with an attachment, shown under its row until the next try.
     @Published private(set) var failures: [String: Failure] = [:]
-    /// The meeting whose card is on screen.
-    private var shownEventID: String?
+    /// Where a meeting shows its files. The popover and the mail window can be open at once,
+    /// each with a meeting of its own.
+    enum Place { case popover, mailAgenda }
+    /// The meeting on screen in each place, by event id.
+    private var shownEventIDs: [Place: String] = [:]
 
     private let previewDirectory: URL
     private let isPopoverVisible: @MainActor () -> Bool
@@ -49,14 +53,14 @@ final class MeetingAttachmentsModel: ObservableObject {
         self.reportSaveFailure = reportSaveFailure
     }
 
-    func cardDidAppear(_ event: CalendarEvent) {
-        shownEventID = event.id
+    func cardDidAppear(_ event: CalendarEvent, in place: Place) {
+        shownEventIDs[place] = event.id
     }
 
-    func cardDidDisappear(_ event: CalendarEvent) {
+    func cardDidDisappear(_ event: CalendarEvent, in place: Place) {
         // Another meeting's card may already be up: its appearance can come first.
-        if shownEventID == event.id { shownEventID = nil }
-        failures = [:]
+        if shownEventIDs[place] == event.id { shownEventIDs[place] = nil }
+        failures = failures.filter { $0.value.eventID != event.id }
     }
 
     /// Downloads a copy and opens it in Quick Look, unless its card closed meanwhile: a window
@@ -75,7 +79,7 @@ final class MeetingAttachmentsModel: ObservableObject {
             showPreview(file)
         } catch {
             // With the card gone nobody waits for the preview any more.
-            if isShown(event) { note(error, for: attachment, action: .preview) }
+            if isShown(event) { note(error, for: attachment, of: event, action: .preview) }
         }
     }
 
@@ -89,7 +93,7 @@ final class MeetingAttachmentsModel: ObservableObject {
         } catch {
             guard !MailCancellation.isCancellation(error) else { return }
             if isShown(event) {
-                note(error, for: attachment, action: .save)
+                note(error, for: attachment, of: event, action: .save)
             } else {
                 reportSaveFailure(attachment.name, error.localizedDescription)
             }
@@ -109,13 +113,13 @@ final class MeetingAttachmentsModel: ObservableObject {
         return true
     }
 
-    private func note(_ error: Error, for attachment: MailAttachmentInfo, action: Failure.Action) {
+    private func note(_ error: Error, for attachment: MailAttachmentInfo, of event: CalendarEvent, action: Failure.Action) {
         guard !MailCancellation.isCancellation(error) else { return }
-        failures[attachment.id] = Failure(action: action, message: error.localizedDescription)
+        failures[attachment.id] = Failure(action: action, message: error.localizedDescription, eventID: event.id)
     }
 
     private func isShown(_ event: CalendarEvent) -> Bool {
-        shownEventID == event.id && isPopoverVisible()
+        shownEventIDs[.mailAgenda] == event.id || (shownEventIDs[.popover] == event.id && isPopoverVisible())
     }
 }
 

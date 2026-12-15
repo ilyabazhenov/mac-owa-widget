@@ -225,7 +225,7 @@ struct MeetingDetailContentView: View {
             // The truncated preview is rendered right away and replaced by the full agenda once it
             // arrives, so the panel never sits empty while the request is in flight.
             detailsState = .loading
-            MeetingAttachmentsModel.shared.cardDidAppear(event)
+            MeetingAttachmentsModel.shared.cardDidAppear(event, in: .popover)
             bodyAttributed = MeetingBodyRenderer.attributedBody(text: event.displayBody, html: nil)
             do {
                 let details = try await calendarService.loadDetails(for: event)
@@ -250,7 +250,7 @@ struct MeetingDetailContentView: View {
                 detailsState = .failed
             }
         }
-        .onDisappear { MeetingAttachmentsModel.shared.cardDidDisappear(event) }
+        .onDisappear { MeetingAttachmentsModel.shared.cardDidDisappear(event, in: .popover) }
     }
 
     private var loadedAttendees: [EventAttendee] {

@@ -177,6 +177,7 @@
 "a11y.meeting.details.close.hint" = "Закрывает панель деталей встречи";
 "a11y.meeting.open.details.hint" = "Открывает детали встречи";
 "a11y.meeting.has.join" = "Есть ссылка для подключения";
+"a11y.meeting.has.attachments" = "Есть вложения";
 "a11y.meeting.join" = "Подключиться к встрече: %@";
 "a11y.meeting.copy.link.hint" = "Копирует ссылку на встречу в буфер обмена";
 "a11y.meeting.copy.title.hint" = "Копирует название встречи в буфер обмена";

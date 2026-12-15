@@ -177,6 +177,7 @@
 "a11y.meeting.details.close.hint" = "Closes the meeting details panel";
 "a11y.meeting.open.details.hint" = "Opens meeting details";
 "a11y.meeting.has.join" = "Has join link";
+"a11y.meeting.has.attachments" = "Has attachments";
 "a11y.meeting.join" = "Join meeting: %@";
 "a11y.meeting.copy.link.hint" = "Copies the meeting link to the clipboard";
 "a11y.meeting.copy.title.hint" = "Copies the meeting title to the clipboard";

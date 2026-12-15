@@ -38,6 +38,13 @@ struct TimelineMeetingBlockView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
+                    if event.showsAttachments {
+                        Image(systemName: "paperclip")
+                            .font(.app(.micro))
+                            .foregroundStyle(.secondary)
+                            .help(localization.tr("a11y.meeting.has.attachments"))
+                    }
+
                     if event.responseType == .notResponded {
                         Image(systemName: "questionmark.circle")
                             .font(.app(.micro))
@@ -144,6 +151,9 @@ struct TimelineMeetingBlockView: View {
         }
         if event.joinURLForActions != nil {
             parts.append(localization.tr("a11y.meeting.has.join"))
+        }
+        if event.showsAttachments {
+            parts.append(localization.tr("a11y.meeting.has.attachments"))
         }
         if event.isEffectivelyCancelled {
             parts.append(localization.tr("meeting.status.cancelled"))

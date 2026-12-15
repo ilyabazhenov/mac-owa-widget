@@ -19,6 +19,13 @@ final class MeetingAttachmentsSectionTests: XCTestCase {
         MeetingAttachmentsSection(state: state, event: event)
     }
 
+    func testPaperclipFollowsTheFlagUntilFilesAreKnown() {
+        XCTAssertTrue(meeting(hasAttachments: true).showsAttachments)
+        XCTAssertFalse(meeting().showsAttachments)
+        XCTAssertFalse(meeting(hasAttachments: true, loaded: [file("i1", "logo.png", inline: true)]).showsAttachments)
+        XCTAssertTrue(meeting(loaded: [file("f1", "plan.pdf")]).showsAttachments)
+    }
+
     func testUnflaggedMeetingShowsNothingUntilFilesAreKnown() {
         XCTAssertEqual(section(.loading, meeting()), .hidden)
         XCTAssertEqual(section(.failed, meeting()), .hidden)
@@ -86,7 +93,7 @@ final class MeetingAttachmentsModelTests: XCTestCase {
 
     func testPreviewShowsTheDownloadedCopyUnderItsName() async throws {
         let model = makeModel(), event = meeting()
-        model.cardDidAppear(event)
+        model.cardDidAppear(event, in: .popover)
         await model.preview(file("f1", "../plan.pdf"), of: event, download: writes)
         let url = try XCTUnwrap(shown.first)
         XCTAssertTrue(url.path.hasPrefix(previews.path))
@@ -98,7 +105,7 @@ final class MeetingAttachmentsModelTests: XCTestCase {
 
     func testSecondClickWhileDownloadingStartsNothing() async {
         let model = makeModel(), event = meeting(), info = file("f1", "plan.pdf")
-        model.cardDidAppear(event)
+        model.cardDidAppear(event, in: .popover)
         var downloads = 0
         await model.preview(info, of: event) { _, _, url in
             downloads += 1
@@ -112,12 +119,12 @@ final class MeetingAttachmentsModelTests: XCTestCase {
 
     func testPreviewDoesNotPopUpOnceItsCardIsGone() async {
         let event = meeting()
-        for close in [{ (model: MeetingAttachmentsModel) in model.cardDidDisappear(event) },
+        for close in [{ (model: MeetingAttachmentsModel) in model.cardDidDisappear(event, in: .popover) },
                       { [unowned self] _ in popoverVisible = false },
-                      { model in model.cardDidAppear(meeting("m2")) }] {
+                      { model in model.cardDidAppear(meeting("m2"), in: .popover) }] {
             popoverVisible = true
             let model = makeModel()
-            model.cardDidAppear(event)
+            model.cardDidAppear(event, in: .popover)
             await model.preview(file("f1", "plan.pdf"), of: event) { _, _, url in
                 try Data().write(to: url)
                 close(model)
@@ -129,16 +136,39 @@ final class MeetingAttachmentsModelTests: XCTestCase {
 
     func testNextCardAppearingFirstStaysShown() async {
         let model = makeModel(), first = meeting("m1"), second = meeting("m2")
-        model.cardDidAppear(first)
-        model.cardDidAppear(second)
-        model.cardDidDisappear(first)
+        model.cardDidAppear(first, in: .popover)
+        model.cardDidAppear(second, in: .popover)
+        model.cardDidDisappear(first, in: .popover)
         await model.preview(file("f1", "plan.pdf"), of: second, download: writes)
         XCTAssertEqual(shown.count, 1)
     }
 
+    func testAgendaShowsPreviewsWithoutThePopover() async {
+        let model = makeModel(), event = meeting()
+        popoverVisible = false
+        model.cardDidAppear(event, in: .mailAgenda)
+        await model.preview(file("f1", "plan.pdf"), of: event, download: writes)
+        XCTAssertEqual(shown.count, 1)
+        model.cardDidDisappear(event, in: .mailAgenda)
+        await model.preview(file("f1", "plan.pdf"), of: event, download: writes)
+        XCTAssertEqual(shown.count, 1, "the row was folded")
+    }
+
+    func testClosingAnotherPlaceKeepsThisMeetingShown() async {
+        let model = makeModel(), card = meeting("m1"), row = meeting("m2")
+        model.cardDidAppear(card, in: .popover)
+        model.cardDidAppear(row, in: .mailAgenda)
+        await model.preview(file("f2", "b.pdf"), of: row) { _, _, _ in throw URLError(.timedOut) }
+        model.cardDidDisappear(card, in: .popover)
+        XCTAssertNotNil(model.failures["f2"], "an error goes with its own meeting")
+        await model.preview(file("f2", "b.pdf"), of: row, download: writes)
+        XCTAssertEqual(shown.count, 1)
+        model.cardDidDisappear(row, in: .mailAgenda)
+    }
+
     func testFailureStaysWithItsFileUntilTheNextTry() async {
         let model = makeModel(), event = meeting(), info = file("f1", "plan.pdf")
-        model.cardDidAppear(event)
+        model.cardDidAppear(event, in: .popover)
         await model.preview(info, of: event) { _, _, _ in throw URLError(.notConnectedToInternet) }
         XCTAssertEqual(model.failures["f1"]?.action, .preview)
         XCTAssertTrue(previewCopies().isEmpty)
@@ -149,7 +179,7 @@ final class MeetingAttachmentsModelTests: XCTestCase {
 
     func testCancellationIsNoFailure() async {
         let model = makeModel(), event = meeting()
-        model.cardDidAppear(event)
+        model.cardDidAppear(event, in: .popover)
         await model.preview(file("f1", "plan.pdf"), of: event) { _, _, _ in throw CancellationError() }
         XCTAssertTrue(model.failures.isEmpty)
     }
@@ -164,7 +194,7 @@ final class MeetingAttachmentsModelTests: XCTestCase {
         await model.save(info, of: event, to: target) { _, _, _ in throw URLError(.timedOut) }
         XCTAssertEqual(alerts, ["plan.pdf"])
 
-        model.cardDidAppear(event)
+        model.cardDidAppear(event, in: .popover)
         await model.save(info, of: event, to: target) { _, _, _ in throw URLError(.timedOut) }
         XCTAssertEqual(alerts.count, 1, "said in the card instead")
         XCTAssertEqual(model.failures["f1"]?.action, .save)
