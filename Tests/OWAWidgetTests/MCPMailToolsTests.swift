@@ -290,7 +290,7 @@ final class MCPMailToolsTests: XCTestCase {
 
     private func makeTools(
         read: Bool = true, send: Bool = true, organize: Bool = true, arrange: Bool = true, attachments: Bool = true, marker: MCPMailReadMarking? = nil, draftWindow: Bool = true,
-        accessGuard: MCPAccessGuard? = nil
+        accessGuard: MCPAccessGuard? = nil, readSwitch: (() -> Bool)? = nil
     ) -> MCPMailTools {
         if marker == nil, mailService == nil {
             mailService = MailService(backend: service, defaults: UserDefaults(suiteName: "mcp-mail-\(UUID().uuidString)")!)
@@ -301,7 +301,7 @@ final class MCPMailToolsTests: XCTestCase {
             confirmer: confirmer,
             handOff: { [weak self] in self?.handedOff.append($0) },
             canHandOff: { draftWindow },
-            isEnabled: { read },
+            isEnabled: readSwitch ?? { read },
             canSend: { send },
             canOrganize: { organize },
             canArrange: { arrange },
@@ -2189,7 +2189,7 @@ final class MCPMailToolsTests: XCTestCase {
 
         let unknown = await tools.call(name: "get_mail_attachment", arguments: ["attachment_id": "0123456789ab"], client: nil)
         XCTAssertRefusal(unknown, .notFound)
-        XCTAssertEqual(unknown.errorMessage, "Unknown `attachment_id` 0123456789ab. Ids are remembered only while OWA Widget runs: call get_mail_thread or get_mail_message again.")
+        XCTAssertEqual(unknown.errorMessage, "Unknown `attachment_id` 0123456789ab. Ids are remembered only while OWA Widget runs: call get_mail_thread, get_mail_message or get_event_details again.")
         // A full id no answer named is unknown too: nothing says what file it is.
         let stranger = await tools.call(name: "get_mail_attachment", arguments: ["attachment_id": "ATT-STRANGER-FULL-ID-0000000"], client: nil)
         XCTAssertRefusal(stranger, .notFound)
@@ -2197,8 +2197,13 @@ final class MCPMailToolsTests: XCTestCase {
         let downloads = await provider.calls.filter { $0.hasPrefix("attachment:") }
         XCTAssertEqual(downloads, [], "no refusal downloads anything")
 
-        // Mail reading off: refused like every mail tool.
-        XCTAssertRefusal(await makeTools(read: false).call(name: "get_mail_attachment", arguments: ["attachment_id": .string(tools.handle(Self.pdf.id))], client: nil), .mailNotAllowed)
+        // Mail reading turned off after an email named the file: refused like every mail tool.
+        var read = true
+        let closing = makeTools(readSwitch: { read })
+        let named = try await attachmentID(closing, Self.pdf)
+        read = false
+        XCTAssertRefusal(await closing.call(name: "get_mail_attachment", arguments: ["attachment_id": .string(named)], client: nil), .mailNotAllowed)
+        XCTAssertTrue(closing.readsMail(tool: "get_mail_attachment", arguments: ["attachment_id": .string(named)]))
     }
 
     /// A file Exchange sends larger than its listed size allows is refused as too large.
@@ -2217,7 +2222,7 @@ final class MCPMailToolsTests: XCTestCase {
         let tool = MCPToolRegistry.tools(mailRead: true, mailSend: false, mailAttachments: true).first { $0.name == "get_mail_attachment" }
         XCTAssertEqual(tool?.isReadOnly, true)
         XCTAssertFalse(MCPToolRegistry.tools(mailRead: true, mailSend: false).contains { $0.name == "get_mail_attachment" }, "only with its switch")
-        XCTAssertFalse(MCPToolRegistry.tools(mailRead: false, mailSend: false, mailAttachments: true).contains { $0.name == "get_mail_attachment" }, "needs mail reading on")
+        XCTAssertEqual(MCPToolRegistry.tools(mailRead: false, mailSend: false, mailAttachments: true).map(\.name), MCPToolRegistry.tools.map(\.name) + ["get_mail_attachment"], "a meeting's files need no mail")
         XCTAssertTrue(MCPToolErrorCodes.codes(for: "get_mail_attachment").contains(.tooLarge))
         XCTAssertTrue(MCPToolErrorCodes.codes(for: "get_mail_attachment").contains(.settingDisabled))
     }
@@ -2229,7 +2234,7 @@ final class MCPMailToolsTests: XCTestCase {
         XCTAssertFalse(MCPSettings().mailAttachments)
         let decoded = try JSONDecoder().decode(MCPSettings.self, from: Data(#"{"serverEnabled":true,"mailRead":true}"#.utf8))
         XCTAssertFalse(decoded.mailAttachments, "off for settings saved before the switch")
-        XCTAssertFalse(MCPSettings(serverEnabled: true, mailRead: false, mailAttachments: true).isOn(.downloadAttachments), "needs mail reading on")
+        XCTAssertTrue(MCPSettings(serverEnabled: true, mailRead: false, mailAttachments: true).isOn(.downloadAttachments), "a meeting's files need no mail")
 
         await addAttachmentThread()
         await provider.setAttachment(Self.pdf.id, Data(repeating: 1, count: 100))

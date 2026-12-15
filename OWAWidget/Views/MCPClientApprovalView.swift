@@ -115,8 +115,11 @@ struct MCPClientApprovalView: View {
         if request.forMail {
             return request.canDownloadAttachments ? text + " " + localization.tr("mcp.approve.mail.scopeAttachmentsSuffix") : text
         }
-        guard request.canRespondMeetings else { return text }
-        return text + " " + localization.tr("mcp.approve.scopeRespondSuffix")
+        return [
+            text,
+            request.canRespondMeetings ? localization.tr("mcp.approve.scopeRespondSuffix") : nil,
+            request.canDownloadAttachments ? localization.tr("mcp.approve.scopeAttachmentsSuffix") : nil,
+        ].compactMap(\.self).joined(separator: " ")
     }
 
     private var scopeKey: String {

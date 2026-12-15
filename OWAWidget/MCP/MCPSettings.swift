@@ -25,9 +25,10 @@ struct MCPSettings: Codable, Equatable, Sendable {
     /// Off by default: moving conversations between folders and flagging them (`move_mail`,
     /// `set_mail_flag`). Undoable and sends nothing, so no panel asks; it still needs `mailRead`.
     var mailArrange = false
-    /// Off by default: attachment files and pictures pasted into emails (`get_mail_attachment`,
-    /// `attachment_id`, `inline_images`, `cid:` images in `html`). More data and another way in
-    /// for text written by strangers than the messages themselves; it still needs `mailRead`.
+    /// Off by default: attachment files of emails and meetings, and pictures pasted into emails
+    /// (`get_mail_attachment`, `attachment_id`, `inline_images`, `cid:` images in `html`). More
+    /// data and another way in for text written by strangers than the messages themselves. An
+    /// email's attachments still need `mailRead`; a meeting's are part of the calendar and do not.
     var mailAttachments = false
     /// Off by default and separate from `createMeetings`: cancelling tells every attendee.
     var cancelMeetings = false
@@ -61,6 +62,7 @@ extension MCPSettings {
     /// mail tools in `tools/list` and `settings` in `get_status` / `get_changes` all read this, so
     /// a client is never told a switch is on while the tool refuses. The mail switches below
     /// "read mail" count only while it is on: the settings window greys them out then.
+    /// `downloadAttachments` is not one of them: it serves the calendar too.
     func isOn(_ id: MCPSettingID) -> Bool {
         switch id {
         case .createMeetings: createMeetings
@@ -70,7 +72,7 @@ extension MCPSettings {
         case .prepareMail: mailRead && mailSend
         case .markMail: mailRead && mailOrganize
         case .arrangeMail: mailRead && mailArrange
-        case .downloadAttachments: mailRead && mailAttachments
+        case .downloadAttachments: mailAttachments
         }
     }
 

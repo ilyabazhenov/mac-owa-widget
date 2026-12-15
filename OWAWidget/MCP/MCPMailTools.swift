@@ -87,7 +87,7 @@ final class MCPMailTools {
     static let moveRounds = 4
     /// Folders nothing is moved into: deleting is not a move, and the rest are Exchange's own.
     static let forbiddenDestinations: Set<MailDistinguishedFolder> = [.deleteditems, .drafts, .outbox, .junkemail, .sentitems, .msgfolderroot]
-    static let attachmentsDisabledMessage = "Downloading attachments is turned off: ask the user to turn on “Let assistants download attachments” in OWA Widget settings → AI (MCP) → Mail."
+    static let attachmentsDisabledMessage = "Downloading attachments, of emails and of meetings, is turned off: ask the user to turn on “Let assistants download attachments” in OWA Widget settings → AI (MCP)."
     static let arrangeDisabledMessage = "Moving and flagging mail is turned off: ask the user to turn on “Let assistants move and flag mail” in OWA Widget settings → AI (MCP) → Mail. Nothing was changed."
     static let disabledMessage = "Mail access for AI assistants is turned off in OWA Widget (Settings → AI (MCP) → Mail). Ask the user to turn it on."
     static let sendDisabledMessage = "Preparing emails is turned off in OWA Widget (Settings → AI (MCP) → Mail). Nothing was sent. Ask the user to turn it on."
@@ -174,7 +174,8 @@ final class MCPMailTools {
     }
 
     func call(name: String, arguments: [String: JSONValue], client: String?) async -> MCPToolResult {
-        guard isEnabled() else { return .failure(.settingOff(.readMail, Self.disabledMessage, code: .mailNotAllowed)) }
+        // A meeting's file is the calendar's: get_mail_attachment checks mail itself, by the file.
+        guard isEnabled() || name == "get_mail_attachment" else { return .failure(.settingOff(.readMail, Self.disabledMessage, code: .mailNotAllowed)) }
         let coder = MCPDateCoder(timeZone: timeZoneProvider())
         do {
             switch name {
@@ -607,26 +608,10 @@ final class MCPMailTools {
         if message.importance != .normal { fields["importance"] = .string(message.importance.rawValue.lowercased()) }
         if message.isFlagged { fields["flagged"] = true }
         if !message.categories.isEmpty { fields["categories"] = .array(message.categories.map(JSONValue.string)) }
-        let attachments = message.visibleAttachments
         let downloads = canDownloadAttachments()
+        let attachments = message.visibleAttachments
         if !attachments.isEmpty {
-            fields["attachments"] = .array(attachments.map { attachment in
-                var item: [String: JSONValue] = [
-                    "name": .string(attachment.name),
-                    "type": .string(attachment.contentType),
-                    "size": .int(Int64(attachment.size)),
-                ]
-                // An attached message is remembered too: asked for by its Exchange id, it gets
-                // a refusal that says what it is.
-                if downloads { remember(attachment, accountID: accountID) }
-                if attachment.isItemAttachment {
-                    // Not a file: it opens in OWA Widget, so it has nothing to download by.
-                    item["attached_message"] = true
-                } else if downloads {
-                    item["attachment_id"] = .string(handle(attachment.id))
-                }
-                return .object(item)
-            })
+            fields["attachments"] = attachmentsJSON(attachments, accountID: accountID)
         }
         if let meeting = message.meeting {
             fields["meeting"] = meetingJSON(meeting, of: message, coder, &meetings)
@@ -681,10 +666,32 @@ final class MCPMailTools {
         return .object(fields)
     }
 
-    private func remember(_ attachment: MailAttachmentInfo, accountID: UUID) {
+    /// `attachments` of an email or a meeting; `attachment_id` only while downloading is allowed.
+    private func attachmentsJSON(_ attachments: [MailAttachmentInfo], accountID: UUID, fromMeeting: Bool = false) -> JSONValue {
+        let downloads = canDownloadAttachments()
+        return .array(attachments.map { attachment in
+            var item: [String: JSONValue] = [
+                "name": .string(attachment.name),
+                "type": .string(attachment.contentType),
+                "size": .int(Int64(attachment.size)),
+            ]
+            // An attached message is remembered too: asked for by its Exchange id, it gets
+            // a refusal that says what it is.
+            if downloads { remember(attachment, accountID: accountID, fromMeeting: fromMeeting) }
+            if attachment.isItemAttachment {
+                // Not a file: it opens in OWA Widget, so it has nothing to download by.
+                item["attached_message"] = true
+            } else if downloads {
+                item["attachment_id"] = .string(handle(attachment.id))
+            }
+            return .object(item)
+        })
+    }
+
+    private func remember(_ attachment: MailAttachmentInfo, accountID: UUID, fromMeeting: Bool = false) {
         attachmentStore.remember(MCPAttachmentStore.Entry(
             id: attachment.id, accountID: accountID, name: attachment.name, contentType: attachment.contentType,
-            size: attachment.size, isItemAttachment: attachment.isItemAttachment
+            size: attachment.size, isItemAttachment: attachment.isItemAttachment, fromMeeting: fromMeeting
         ))
     }
 
@@ -1134,13 +1141,14 @@ final class MCPMailTools {
     /// downloaded once and kept by `attachmentStore` for the next pieces.
     private func getAttachment(_ arguments: [String: JSONValue]) async throws -> MCPToolResult {
         guard canDownloadAttachments() else { return .failure(.settingOff(.downloadAttachments, Self.attachmentsDisabledMessage)) }
-        let from = "get_mail_thread or get_mail_message"
+        let from = "get_mail_thread, get_mail_message or get_event_details"
         let raw = arguments["attachment_id"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
         let id = try requiredID(arguments, "attachment_id", from: from)
         // A full id is taken as is elsewhere; here it must be one an answer named, to know the file.
         guard let entry = attachmentStore.entry(id) else { throw Self.unknownID("attachment_id", raw, from: from) }
+        guard entry.fromMeeting || isEnabled() else { return .failure(.settingOff(.readMail, Self.disabledMessage, code: .mailNotAllowed)) }
         guard !entry.isItemAttachment else {
-            throw ToolError(.notSupported, "This attachment is an attached message (`attached_message: true`), not a file: it cannot be downloaded. The user can open the email in OWA Widget (`open_url` of get_mail_message).")
+            throw ToolError(.notSupported, "This attachment is an attached message (`attached_message: true`), not a file: it cannot be downloaded. The user can open the email it came with in OWA Widget (`open_url` of get_mail_message), or the meeting in OWA.")
         }
         guard entry.size <= OWAClient.mailAttachmentLimit else { throw Self.attachmentTooLarge(entry.size) }
         let offset = try optionalInt(arguments, "offset", range: 0...OWAClient.mailAttachmentLimit) ?? 0
@@ -1202,7 +1210,7 @@ final class MCPMailTools {
     }
 
     private static func attachmentTooLarge(_ size: Int) -> ToolError {
-        ToolError(.tooLarge, "The attachment is \(size) bytes; get_mail_attachment returns files up to \(OWAClient.mailAttachmentLimit / 1024 / 1024) MB. The user can open it in OWA Widget's mail window.")
+        ToolError(.tooLarge, "The attachment is \(size) bytes; get_mail_attachment returns files up to \(OWAClient.mailAttachmentLimit / 1024 / 1024) MB. The user can open it in OWA Widget's mail window, or in OWA when it belongs to a meeting.")
     }
 
     // MARK: - prepare_mail
@@ -1958,6 +1966,24 @@ final class MCPMailTools {
         arrangeObserver?.mailFlaggedByAssistant(conversationIDs: doneConversations, messageIDs: doneMessages, flagged: flagged, accountID: account.id)
         MCPDebugLog.log("set_mail_flag flagged=\(flagged) asked=\(raw.count) updated=\(done.count) unchanged=\(unchanged.count) failed=\(failed.count)")
         return .success(["updated": .int(Int64(done.count)), "unchanged": .array(unchanged), "failed": .array(failed)])
+    }
+}
+
+extension MCPMailTools: MCPAttachmentNaming {
+    func meetingAttachmentsJSON(_ attachments: [MailAttachmentInfo], accountID: UUID) -> JSONValue {
+        attachmentsJSON(attachments, accountID: accountID, fromMeeting: true)
+    }
+
+    /// Whether a tool call reads the mailbox, so that the client needs the user's consent to mail.
+    /// get_mail_attachment does only for a file an email named: a meeting's is calendar data, and
+    /// an unknown id reads nothing (`not_found`).
+    func readsMail(tool: String, arguments: [String: JSONValue]) -> Bool {
+        // An invitation answered by its `message_id` is read from the mailbox.
+        if tool == "respond_to_meeting" { return arguments["message_id"].map { $0 != .null } == true }
+        guard tool == "get_mail_attachment" else { return Self.toolNames.contains(tool) }
+        guard let raw = arguments["attachment_id"]?.stringValue?.trimmingCharacters(in: .whitespaces),
+              let id = resolve(raw), let entry = attachmentStore.entry(id) else { return false }
+        return !entry.fromMeeting
     }
 }
 

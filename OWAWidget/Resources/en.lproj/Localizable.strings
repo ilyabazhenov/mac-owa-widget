@@ -467,6 +467,7 @@
 "mcp.respondMeetings" = "Allow answering invitations";
 "mcp.respondMeetings.description" = "The AI assistant can accept, tentatively accept or decline an invitation — one occurrence or the whole series, with a note or without telling the organizer. You confirm each answer in an OWA Widget window.";
 "mcp.approve.mail.scopeAttachmentsSuffix" = "It will also be able to download email attachments.";
+"mcp.approve.scopeAttachmentsSuffix" = "It will also be able to download files attached to meetings.";
 "mcp.approve.scopeRespondSuffix" = "It will also be able to answer invitations, each answer confirmed by you separately.";
 "mcp.respond.title" = "%@ wants to answer an invitation";
 "mcp.respond.titleUnknownClient" = "An AI assistant wants to answer an invitation";
@@ -695,7 +696,7 @@
 "mcp.mail.arrange" = "Let assistants move and flag mail";
 "mcp.mail.arrange.description" = "Assistants can move conversations to Archive and your other folders and set or clear flags, without asking each time. A move can be undone; nothing goes to Deleted Items, Drafts, Outbox or Junk, nothing is deleted or sent.";
 "mcp.mail.attachments" = "Let assistants download attachments";
-"mcp.mail.attachments.description" = "Files attached to emails and pictures pasted into them (screenshots, logos in signatures), for clients that show the email themselves or save attachments. Up to 25 MB per file. Attachments are written by other people: more data, and another way for a stranger's text to reach the assistant.";
+"mcp.mail.attachments.description" = "Files attached to emails and meetings, and pictures pasted into emails (screenshots, logos in signatures), for assistants that read a meeting's materials and clients that show the email themselves or save attachments. Up to 150 MB per file. Every assistant allowed to read the calendar gets the files of meetings; email attachments need access to mail as well. Attachments are written by other people: more data, and another way for a stranger's text to reach the assistant.";
 "mcp.mail.warning" = "Message text goes to the AI assistant you connected. Make sure your organization allows it.";
 "mcp.clients.mail.allowed" = "mail";
 "mcp.clients.mail.denied" = "no mail";

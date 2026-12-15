@@ -1,3 +1,13 @@
+## Unreleased
+
+### RU
+
+- **MCP: вложения встреч.** `get_event_details` показывает файлы, приложенные к встрече, а `get_mail_attachment` их скачивает (за «Давать скачивать вложения», доступ к почте не нужен); в списках у таких встреч `has_attachments`.
+
+### EN
+
+- **MCP: meeting attachments.** `get_event_details` lists the files attached to a meeting and `get_mail_attachment` downloads them (behind "Let assistants download attachments", no access to mail needed); lists mark such meetings with `has_attachments`.
+
 ## v1.0.66 - 2026-12-09
 
 ### RU

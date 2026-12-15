@@ -1234,9 +1234,12 @@ final class CalendarService: ObservableObject {
     /// already loaded, so re-opening the same meeting performs no network request until the next
     /// sync replaces the event.
     func loadDetails(for event: CalendarEvent) async throws -> CalendarEventDetails {
-        if let cached = events.first(where: { $0.id == event.id }), let attendees = cached.detailedAttendees {
+        if let cached = events.first(where: { $0.id == event.id }), let attendees = cached.detailedAttendees,
+           // Details cached by a version that did not read attachments: load them once more.
+           cached.detailedAttachments != nil || accountType(for: cached.accountID) != .owa {
             return CalendarEventDetails(
-                attendees: attendees, body: cached.fullBody, bodyHTML: cached.fullBodyHTML, icalUID: cached.icalUID
+                attendees: attendees, body: cached.fullBody, bodyHTML: cached.fullBodyHTML, icalUID: cached.icalUID,
+                attachments: cached.detailedAttachments
             )
         }
         guard let provider = providers.first(where: { $0.account.id == event.accountID }) else {

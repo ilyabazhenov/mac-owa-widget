@@ -143,7 +143,8 @@ final class MCPServerService: ObservableObject {
             MCPDebugLog.log("mailArrange=\(canArrangeMail)")
         }
     }
-    /// Attachment files and pasted pictures (`get_mail_attachment`); needs `canReadMail`.
+    /// Attachment files of emails and meetings, and pictures pasted into emails
+    /// (`get_mail_attachment`). A meeting's need no `canReadMail`.
     @Published var canDownloadAttachments: Bool {
         didSet {
             guard canDownloadAttachments != oldValue else { return }
@@ -186,7 +187,7 @@ final class MCPServerService: ObservableObject {
         canSendMail = settings.mailRead && settings.mailSend
         canOrganizeMail = settings.mailRead && settings.mailOrganize
         canArrangeMail = settings.mailRead && settings.mailArrange
-        canDownloadAttachments = settings.mailRead && settings.mailAttachments
+        canDownloadAttachments = settings.mailAttachments
         settingsSnapshot = MCPSettingsSnapshot(settings)
     }
 
@@ -199,7 +200,7 @@ final class MCPServerService: ObservableObject {
             mailSend: canReadMail && canSendMail,
             mailOrganize: canReadMail && canOrganizeMail,
             mailArrange: canReadMail && canArrangeMail,
-            mailAttachments: canReadMail && canDownloadAttachments,
+            mailAttachments: canDownloadAttachments,
             cancelMeetings: canCancelMeetings,
             respondMeetings: canRespondMeetings
         )
@@ -237,12 +238,13 @@ final class MCPServerService: ObservableObject {
             canSend: { [settingsSnapshot] in settingsSnapshot.current.isOn(.prepareMail) },
             canOrganize: { [settingsSnapshot] in settingsSnapshot.current.isOn(.markMail) },
             canArrange: { [settingsSnapshot] in settingsSnapshot.current.isOn(.arrangeMail) },
-            canDownloadAttachments: { [settingsSnapshot] in settingsSnapshot.current.isOn(.downloadAttachments) },
+            canDownloadAttachments: { [settingsSnapshot] in settingsSnapshot.current.serverEnabled && settingsSnapshot.current.isOn(.downloadAttachments) },
             readMarker: mailService,
             arrangeObserver: mailService,
             meetingCalendar: calendarTools
         )
         calendarTools.meetingMail = mailTools
+        calendarTools.attachmentNaming = mailTools
         let pollInterval: () -> TimeInterval = { [weak mailService] in
             TimeInterval((mailService?.settings.pollMinutes ?? 2) * 60)
         }
@@ -580,7 +582,6 @@ final class MCPServerService: ObservableObject {
             request.canSendMail = canSendMail
             request.canOrganizeMail = canOrganizeMail
             request.canArrangeMail = canArrangeMail
-            request.canDownloadAttachments = canDownloadAttachments
             updateKnownClients(MCPKnownClientList.setMailAccess(.pending, forKey: identity.key, in: knownClients))
             switch await mailApproval.decision(for: request) {
             case .allowed: return nil
@@ -650,7 +651,8 @@ final class MCPServerService: ObservableObject {
             declaredName: client.declaredName,
             canCreateMeetings: canCreateMeetings,
             canCancelMeetings: canCancelMeetings,
-            canRespondMeetings: canRespondMeetings
+            canRespondMeetings: canRespondMeetings,
+            canDownloadAttachments: canDownloadAttachments
         )
     }
 
@@ -729,9 +731,8 @@ struct MCPGatedToolbox: MCPToolProviding {
             await base.recordCall(name, client, true)
             return .failure(refusal)
         }
-        // An invitation answered by its `message_id` is read from the mailbox: mail's own consent.
-        let readsMail = MCPMailTools.toolNames.contains(name) || (name == "respond_to_meeting" && arguments["message_id"].map({ $0 != .null }) == true)
-        if readsMail, let refusal = await MCPServerService.shared.authorizeMail(clientID, tool: name) {
+        // Reading the mailbox has its own consent. Without mail tools a mail call fails on its own.
+        if await base.mailTools?.readsMail(tool: name, arguments: arguments) == true, let refusal = await MCPServerService.shared.authorizeMail(clientID, tool: name) {
             await base.recordCall(name, client, true)
             return .failure(refusal)
         }

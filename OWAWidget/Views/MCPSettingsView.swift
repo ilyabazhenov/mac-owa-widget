@@ -51,6 +51,14 @@ struct MCPSettingsView: View {
                     isEnabled: !(!server.isEnabled)
                 )
                 .padding(.leading, 16)
+                // Here rather than under Mail: it covers the files of meetings, mail or no mail.
+                SettingsToggle(
+                    title: localization.tr("mcp.mail.attachments"),
+                    info: localization.tr("mcp.mail.attachments.description"),
+                    isOn: $server.canDownloadAttachments,
+                    isEnabled: server.isEnabled
+                )
+                .padding(.leading, 16)
             }
 
             Section(localization.tr("mcp.mail.section")) {
@@ -84,13 +92,6 @@ struct MCPSettingsView: View {
                     title: localization.tr("mcp.mail.arrange"),
                     info: localization.tr("mcp.mail.arrange.description"),
                     isOn: $server.canArrangeMail,
-                    isEnabled: !(!server.isEnabled || !server.canReadMail)
-                )
-                .padding(.leading, 16)
-                SettingsToggle(
-                    title: localization.tr("mcp.mail.attachments"),
-                    info: localization.tr("mcp.mail.attachments.description"),
-                    isOn: $server.canDownloadAttachments,
                     isEnabled: !(!server.isEnabled || !server.canReadMail)
                 )
                 .padding(.leading, 16)

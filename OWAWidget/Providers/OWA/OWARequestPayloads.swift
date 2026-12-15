@@ -531,6 +531,35 @@ enum OWACalendarEventAttendeesParser {
     }
 }
 
+// MARK: - GetCalendarEvent attachments parser
+
+/// `Attachments` of the meeting from a `GetCalendarEvent` response, parsed as an email's: the
+/// entries have the same shape, and `GetFileAttachment` gives out either by `AttachmentId`.
+/// No request of its own: checked live on Exchange 2019 (2026-12-15), `GetCalendarEvent` returns
+/// the list unasked, an occurrence of a series its own one, and `GetCalendarView` the
+/// `HasAttachments` flag. The item is the object that has both `ItemId` and `Attachments`;
+/// without the field the meeting has none.
+enum OWACalendarEventAttachmentsParser {
+    static func attachments(fromJSONData data: Data) -> [MailAttachmentInfo] {
+        guard let json = try? JSONSerialization.jsonObject(with: data), let list = find(in: json) else { return [] }
+        return list.compactMap(OWAMailParsers.attachment(from:))
+    }
+
+    private static func find(in value: Any) -> [[String: Any]]? {
+        if let object = value as? [String: Any] {
+            if object["ItemId"] != nil, let list = object["Attachments"] as? [[String: Any]] { return list }
+            for child in object.values {
+                if let found = find(in: child) { return found }
+            }
+        } else if let array = value as? [Any] {
+            for child in array {
+                if let found = find(in: child) { return found }
+            }
+        }
+        return nil
+    }
+}
+
 // MARK: - GetCalendarEvent body parser
 
 /// Extracts the **full** meeting body from a `GetCalendarEvent` response.

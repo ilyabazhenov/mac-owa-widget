@@ -22,6 +22,12 @@ protocol MCPMeetingMail: AnyObject {
     func meetingMessage(_ handle: String, accountID: String?) async throws -> (message: MailMessage, accountID: UUID)
 }
 
+/// Names a meeting's attachments in an answer and remembers them for `get_mail_attachment`.
+@MainActor
+protocol MCPAttachmentNaming: AnyObject {
+    func meetingAttachmentsJSON(_ attachments: [MailAttachmentInfo], accountID: UUID) -> JSONValue
+}
+
 /// Links meeting messages in mail to the calendar.
 enum MCPMailMeetings {
     /// The calendar meeting a meeting message is about. By the message's `AssociatedCalendarItemId`

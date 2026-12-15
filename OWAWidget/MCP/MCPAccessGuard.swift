@@ -92,7 +92,7 @@ final class MCPAccessGuard {
     }
 }
 
-/// Attendees and agenda already fetched for MCP, in memory only.
+/// Attendees, agenda and the attachment list already fetched for MCP, in memory only.
 ///
 /// `CalendarService.loadDetails` caches details on the event, but the next sync (every five
 /// minutes) replaces the event and the details with it. Keyed by id and `changeKey`, so an edited
@@ -103,6 +103,7 @@ final class MCPEventDetailsCache {
         let attendees: [EventAttendee]
         let body: String?
         var icalUID: String? = nil
+        var attachments: [MailAttachmentInfo]? = nil
     }
 
     let capacity: Int
@@ -120,7 +121,7 @@ final class MCPEventDetailsCache {
     func store(_ details: CalendarEventDetails, for event: CalendarEvent) {
         let key = Self.key(event)
         if entries[key] == nil { order.append(key) }
-        entries[key] = Entry(attendees: details.attendees, body: details.body, icalUID: details.icalUID)
+        entries[key] = Entry(attendees: details.attendees, body: details.body, icalUID: details.icalUID, attachments: details.attachments)
         while order.count > capacity {
             entries.removeValue(forKey: order.removeFirst())
         }

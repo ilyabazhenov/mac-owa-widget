@@ -2027,8 +2027,8 @@ final class MCPCalendarToolsTests: XCTestCase {
         XCTAssertEqual(settings["prepare_mail"]?["enabled"], false)
         XCTAssertEqual(settings["mark_mail"]?["enabled"], false)
         XCTAssertEqual(settings["arrange_mail"]?["enabled"], false)
-        XCTAssertEqual(settings["download_attachments"]?["enabled"], false)
-        XCTAssertEqual(MCPToolRegistry.tools(for: some).map(\.name), MCPToolRegistry.tools.map(\.name), "and no mail tools are listed")
+        XCTAssertEqual(settings["download_attachments"]?["enabled"], true, "it serves the files of meetings too")
+        XCTAssertEqual(MCPToolRegistry.tools(for: some).map(\.name), MCPToolRegistry.tools.map(\.name) + ["get_mail_attachment"], "and no other mail tools are listed")
     }
 
     func testSwitchTitleInStatusIsTheOneTheRefusalNames() async throws {
@@ -2343,5 +2343,265 @@ final class CalendarServiceCoverageTests: XCTestCase {
 
         XCTAssertEqual(service.eventCoverage, old)
         XCTAssertTrue(service.syncStatus.isOfflineCached)
+    }
+}
+
+/// `attachments` of get_event_details and their download through get_mail_attachment: both tool
+/// sets over one `CalendarService`, wired as `MCPServerService` wires them.
+@MainActor
+final class MCPMeetingAttachmentsTests: XCTestCase {
+    private actor Provider: CalendarProvider, MailProvider {
+        nonisolated let account: CalendarAccount
+        private let attachments: [String: [MailAttachmentInfo]]
+        private let files: [String: Data]
+        private(set) var detailCalls: [String] = []
+        private(set) var downloads: [String] = []
+        private var failure: Error?
+
+        init(account: CalendarAccount, attachments: [String: [MailAttachmentInfo]] = [:], files: [String: Data] = [:]) {
+            self.account = account
+            self.attachments = attachments
+            self.files = files
+        }
+
+        func setFailure(_ error: Error?) { failure = error }
+        func fetchEvents(from start: Date, to end: Date) async throws -> [CalendarEvent] { [] }
+        func validateCredentials() async throws {}
+        func fetchDetails(for event: CalendarEvent) async throws -> CalendarEventDetails {
+            detailCalls.append(event.id)
+            if let failure { throw failure }
+            return CalendarEventDetails(attendees: [], body: "Agenda", attachments: attachments[event.id] ?? [])
+        }
+
+        func mailAttachment(id: String, maxBytes: Int) async throws -> Data {
+            downloads.append(id)
+            guard let file = files[id] else { throw MailError.notFound }
+            return file
+        }
+
+        func mailFolders() async throws -> [MailFolder] { [] }
+        func mailFolderCounts(_ folders: [MailFolderRef]) async throws -> [MailFolder] { [] }
+        func mailConversations(in folder: MailFolderRef, cursor: MailListCursor, filter: MailListFilter) async throws -> MailConversationPage { throw MailError.notSupported }
+        func mailItems(in folder: MailFolderRef, cursor: MailListCursor, filter: MailListFilter, count: Int) async throws -> MailItemPage { throw MailError.notSupported }
+        func mailThread(conversationID: String, ignoringFolders: [String]) async throws -> MailThread { throw MailError.notSupported }
+        func mailMessage(_ ref: MailItemRef) async throws -> MailMessage { throw MailError.notSupported }
+        func mailUpdate(_ targets: [MailItemTarget], _ update: MailItemUpdate) async throws -> [MailItemRef] { throw MailError.notSupported }
+        func mailMove(_ refs: [MailItemRef], to folder: MailFolderRef) async throws -> [MailItemRef] { throw MailError.notSupported }
+        func mailSearch(_ query: MailSearchQuery, offset: Int, count: Int) async throws -> MailSearchPage { throw MailError.notSupported }
+        func mailEndSearch() async {}
+        func mailSend(_ outgoing: MailOutgoing) async throws -> MailItemRef? { throw MailError.notSupported }
+        func mailDraftForReview(_ ref: MailItemRef) async throws -> MailMessage { throw MailError.notSupported }
+        func mailSendDraft(_ ref: MailItemRef) async throws { throw MailError.notSupported }
+        func mailDeleteDraft(_ ref: MailItemRef) async throws { throw MailError.notSupported }
+    }
+
+    private static let pdf = MailAttachmentInfo(id: "MEET-PDF-FULL-ID-00000000000", name: "Повестка.pdf", contentType: "application/pdf", size: 5_000_200, isInline: false, contentID: nil, isItemAttachment: false)
+    private static let letter = MailAttachmentInfo(id: "MEET-ITEM-FULL-ID-0000000000", name: "FW: ТЗ", contentType: "message/rfc822", size: 40_000, isInline: false, contentID: nil, isItemAttachment: true)
+    private static let picture = MailAttachmentInfo(id: "MEET-PIC-FULL-ID-00000000000", name: "image001.png", contentType: "image/png", size: 2_000, isInline: true, contentID: "image001.png@01DA", isItemAttachment: false)
+
+    private let exchange = CalendarAccount(displayName: "Work", serverURL: "", email: "", accountType: .owa)
+    private let local = CalendarAccount(displayName: "iCloud", serverURL: "", email: "", accountType: .eventKit)
+    private let now = Date(timeIntervalSince1970: 1_791_000_000)
+
+    private func event(
+        _ id: String, account: CalendarAccount? = nil, hasAttachments: Bool = false,
+        attendees: [EventAttendee]? = nil, attachments: [MailAttachmentInfo]? = nil, series: String? = nil
+    ) -> CalendarEvent {
+        CalendarEvent(
+            id: id, title: id, startDate: now.addingTimeInterval(3600), endDate: now.addingTimeInterval(7200),
+            location: nil, bodyPreview: nil, joinURL: nil, platform: .generic, isAllDay: false, organizer: nil,
+            accountID: (account ?? exchange).id, changeKey: "ck-\(id)", seriesID: series,
+            detailedAttendees: attendees, hasAttachments: hasAttachments, detailedAttachments: attachments
+        )
+    }
+
+    /// The id another answer would give the file: `handle` of tools that do not share this one's.
+    private func shortID(_ info: MailAttachmentInfo) -> String {
+        makeTools([], provider: Provider(account: exchange)).mail.handle(info.id)
+    }
+
+    private struct Tools {
+        let calendar: MCPCalendarTools
+        let mail: MCPMailTools
+        let service: CalendarService
+
+        @MainActor
+        func details(_ id: String, file: StaticString = #filePath, line: UInt = #line) async throws -> [String: JSONValue] {
+            let result = await calendar.call(name: "get_event_details", arguments: ["event_id": .string(MCPEventID.short(id))])
+            return try XCTUnwrap(result.structured, "\(result)", file: file, line: line)
+        }
+
+        @MainActor
+        func download(_ arguments: [String: JSONValue]) async -> MCPToolResult {
+            await mail.call(name: "get_mail_attachment", arguments: arguments, client: nil)
+        }
+    }
+
+    private func makeTools(_ events: [CalendarEvent], provider: Provider, downloads: Bool = true, mail mailOn: Bool = true) -> Tools {
+        let now = now
+        let service = CalendarService(
+            providers: [provider],
+            notificationService: SilentNotificationService(),
+            customMeetingReminders: SilentMeetingReminderController(),
+            loadPersistedAccounts: false,
+            startBackgroundTasks: false,
+            clock: { now }
+        )
+        service.replaceEventsForTests(events)
+        service.replaceAccountsForTests([exchange, local])
+        service.setEventCoverageForTests(EventCoverage(
+            start: now.addingTimeInterval(-7 * 86400), end: now.addingTimeInterval(30 * 86400), refreshedAt: now
+        ))
+        let guardian = MCPAccessGuard(calendarService: service)
+        let calendar = MCPCalendarTools(calendarService: service, accessGuard: guardian, clock: { now }, uptime: { 0 })
+        let mail = MCPMailTools(
+            calendarService: service, accessGuard: guardian, isEnabled: { mailOn }, canDownloadAttachments: { downloads }, clock: { now }
+        )
+        calendar.attachmentNaming = mail
+        return Tools(calendar: calendar, mail: mail, service: service)
+    }
+
+    /// Files by the mail rules: an id for a file, none for an attached message, and the pictures
+    /// of the description left out.
+    func testDetailsListAttachmentsAsMailDoes() async throws {
+        let provider = Provider(account: exchange, attachments: ["m": [Self.pdf, Self.letter, Self.picture]])
+        let tools = makeTools([event("m", hasAttachments: true)], provider: provider)
+
+        let details = try await tools.details("m")
+
+        XCTAssertEqual(details["attachments"], [
+            ["name": "Повестка.pdf", "type": "application/pdf", "size": 5_000_200, "attachment_id": .string(tools.mail.handle(Self.pdf.id))],
+            ["name": "FW: ТЗ", "type": "message/rfc822", "size": 40_000, "attached_message": true],
+        ])
+        XCTAssertEqual(details["has_attachments"], true)
+
+        // Served from the cache the second time, attachments included.
+        let again = try await tools.details("m")
+        XCTAssertEqual(again["details_source"], "cache")
+        XCTAssertEqual(again["attachments"], details["attachments"])
+        let calls = await provider.detailCalls
+        XCTAssertEqual(calls, ["m"])
+    }
+
+    func testNoAttachmentsNoField() async throws {
+        let provider = Provider(account: exchange, attachments: ["pictures": [Self.picture]])
+        let tools = makeTools([
+            event("plain"), event("pictures", hasAttachments: true),
+            event("icloud", account: local, attendees: [], attachments: nil),
+        ], provider: provider)
+
+        for id in ["plain", "pictures", "icloud"] {
+            let details = try await tools.details(id)
+            XCTAssertNil(details["attachments"], id)
+            XCTAssertNil(details["has_attachments"], id)
+        }
+    }
+
+    /// The whole file through get_mail_attachment, piece by piece, downloaded once.
+    func testMeetingFileDownloadsThroughMailAttachment() async throws {
+        let file = Data((0..<5_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let provider = Provider(account: exchange, attachments: ["m": [Self.pdf]], files: [Self.pdf.id: file])
+        let tools = makeTools([event("m")], provider: provider)
+        let details = try await tools.details("m")
+        let id = try XCTUnwrap(details["attachments"]?.arrayValue?.first?["attachment_id"])
+
+        var assembled = Data()
+        var offset: Int64? = 0
+        while let start = offset {
+            let result = await tools.download(["attachment_id": id, "offset": .int(start), "account_id": .string(exchange.id.uuidString)])
+            let meta = try XCTUnwrap(result.structured, "\(result)")
+            XCTAssertEqual(meta["name"], "Повестка.pdf")
+            XCTAssertEqual(meta["size"], 5_000_000)
+            let blob = try XCTUnwrap(result.json["content"]?.arrayValue?.last?["resource"]?["blob"]?.stringValue)
+            assembled.append(try XCTUnwrap(Data(base64Encoded: blob)))
+            offset = meta["next_offset"]?.intValue.map(Int64.init)
+        }
+
+        XCTAssertEqual(assembled, file)
+        let downloads = await provider.downloads
+        XCTAssertEqual(downloads, [Self.pdf.id])
+    }
+
+    /// A meeting's file is calendar data: with mail off it downloads, and the gate does not ask
+    /// the client for mail access, not even after an email named the same file.
+    func testMeetingFileNeedsNoMailAccess() async throws {
+        let provider = Provider(account: exchange, attachments: ["m": [Self.pdf]], files: [Self.pdf.id: Data([1, 2, 3])])
+        let tools = makeTools([event("m")], provider: provider, mail: false)
+        let details = try await tools.details("m")
+        let id = try XCTUnwrap(details["attachments"]?.arrayValue?.first?["attachment_id"])
+
+        let result = await tools.download(["attachment_id": id])
+        XCTAssertEqual(result.structured?["size"], 3, "\(result)")
+        XCTAssertFalse(tools.mail.readsMail(tool: "get_mail_attachment", arguments: ["attachment_id": id]))
+        XCTAssertFalse(tools.mail.readsMail(tool: "get_mail_attachment", arguments: ["attachment_id": "0123456789ab"]), "nothing to read")
+        XCTAssertTrue(tools.mail.readsMail(tool: "get_mail_message", arguments: [:]))
+        XCTAssertFalse(tools.mail.readsMail(tool: "respond_to_meeting", arguments: ["event_id": "e"]))
+        XCTAssertTrue(tools.mail.readsMail(tool: "respond_to_meeting", arguments: ["message_id": "m"]))
+
+        let entry = try XCTUnwrap(tools.mail.attachmentStore.entry(Self.pdf.id))
+        tools.mail.attachmentStore.remember(MCPAttachmentStore.Entry(
+            id: entry.id, accountID: entry.accountID, name: entry.name, contentType: entry.contentType, size: entry.size, isItemAttachment: false
+        ))
+        XCTAssertEqual(tools.mail.attachmentStore.entry(Self.pdf.id)?.fromMeeting, true)
+    }
+
+    func testSwitchOffListsFilesWithoutIDs() async throws {
+        let provider = Provider(account: exchange, attachments: ["m": [Self.pdf, Self.letter]], files: [Self.pdf.id: Data([1])])
+        let tools = makeTools([event("m")], provider: provider, downloads: false)
+
+        let details = try await tools.details("m")
+        XCTAssertEqual(details["attachments"], [
+            ["name": "Повестка.pdf", "type": "application/pdf", "size": 5_000_200],
+            ["name": "FW: ТЗ", "type": "message/rfc822", "size": 40_000, "attached_message": true],
+        ])
+
+        let refused = await tools.download(["attachment_id": .string(shortID(Self.pdf))])
+        XCTAssertRefusal(refused, .settingDisabled)
+        XCTAssertEqual(refused.error?.setting, .downloadAttachments)
+        XCTAssertTrue(refused.errorMessage?.contains("meetings") == true)
+        let downloads = await provider.downloads
+        XCTAssertEqual(downloads, [])
+    }
+
+    /// An id no answer named is refused, even a real one; so is an attached message.
+    func testUnnamedIDsAreNotFound() async throws {
+        let provider = Provider(account: exchange, attachments: ["m": [Self.letter]], files: [Self.pdf.id: Data([1])])
+        let tools = makeTools([event("m")], provider: provider)
+        _ = try await tools.details("m")
+
+        for id in ["0123456789ab", shortID(Self.pdf), Self.pdf.id] {
+            XCTAssertRefusal(await tools.download(["attachment_id": .string(id)]), .notFound)
+        }
+        XCTAssertRefusal(await tools.download(["attachment_id": .string(Self.letter.id)]), .notSupported)
+        let downloads = await provider.downloads
+        XCTAssertEqual(downloads, [])
+    }
+
+    func testListEventsMarksMeetingsWithAttachments() async throws {
+        let tools = makeTools([event("with", hasAttachments: true), event("without")], provider: Provider(account: exchange))
+        let listed = await tools.calendar.call(name: "list_events", arguments: ["from": "2026-10-03", "to": "2026-10-05"]).structured
+        let events = try XCTUnwrap(listed?["events"]?.arrayValue)
+        XCTAssertEqual(events.first { $0["title"] == "with" }?["has_attachments"], true)
+        let without = try XCTUnwrap(events.first { $0["title"] == "without" })
+        XCTAssertNil(without["has_attachments"])
+    }
+
+    /// Details cached on disk before attachments were read are loaded once more; when that
+    /// fails, what is known still answers.
+    func testDetailsCachedWithoutAttachmentsAreLoadedAgain() async throws {
+        let attendee = EventAttendee(name: "Grace Miller", email: "g.miller@example.com", kind: .required, response: .accepted)
+        let provider = Provider(account: exchange, attachments: ["m": [Self.pdf]])
+        let tools = makeTools([event("m", hasAttachments: true, attendees: [attendee])], provider: provider)
+
+        await provider.setFailure(URLError(.notConnectedToInternet))
+        let offline = try await tools.details("m")
+        XCTAssertEqual(offline["attendees"]?.arrayValue?.count, 1)
+        XCTAssertNil(offline["attachments"])
+        XCTAssertEqual(offline["has_attachments"], true)
+
+        await provider.setFailure(nil)
+        let online = try await tools.details("m")
+        XCTAssertEqual(online["attachments"]?.arrayValue?.count, 1)
+        XCTAssertEqual(online["details_source"], "network")
     }
 }

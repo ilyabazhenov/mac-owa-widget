@@ -85,3 +85,31 @@ final class OWACalendarEventBodyParserTests: XCTestCase {
         XCTAssertNil(OWACalendarEventBodyParser.body(fromJSONData: Data("not json".utf8))?.text)
     }
 }
+
+/// `Attachments` of a meeting sit beside its `ItemId`, shaped as an email's.
+final class OWACalendarEventAttachmentsParserTests: XCTestCase {
+    private func parse(_ item: String) -> [MailAttachmentInfo] {
+        let json = #"{"Body":{"ResponseMessages":{"Items":[{"ResponseCode":"NoError","ResponseClass":"Success","Items":["# + item + "]}]}}}"
+        return OWACalendarEventAttachmentsParser.attachments(fromJSONData: Data(json.utf8))
+    }
+
+    func testParsesFilesMessagesAndPictures() {
+        let found = parse(#"""
+        {"__type":"CalendarItem:#Exchange","ItemId":{"Id":"EVENT","ChangeKey":"CK"},"HasAttachments":true,
+         "Attachments":[
+          {"__type":"FileAttachment:#Exchange","AttachmentId":{"Id":"ATT-1"},"ContentType":"application/pdf","Name":"Повестка.pdf","Size":48000,"IsInline":false},
+          {"__type":"FileAttachment:#Exchange","AttachmentId":{"Id":"ATT-2"},"ContentId":"image003.png@01DD","ContentType":"image/png","IsInline":true,"Name":"image003.png","Size":4786},
+          {"__type":"ItemAttachment:#Exchange","AttachmentId":{"Id":"ATT-3"},"Name":"FW: ТЗ","Size":9000}]}
+        """#)
+        XCTAssertEqual(found.map(\.id), ["ATT-1", "ATT-2", "ATT-3"])
+        XCTAssertEqual(found[0], MailAttachmentInfo(id: "ATT-1", name: "Повестка.pdf", contentType: "application/pdf", size: 48000, isInline: false, contentID: nil, isItemAttachment: false))
+        XCTAssertTrue(found[1].isInline)
+        XCTAssertTrue(found[2].isItemAttachment)
+    }
+
+    func testMeetingWithoutAttachments() {
+        XCTAssertEqual(parse(#"{"ItemId":{"Id":"EVENT"},"HasAttachments":false}"#), [])
+        XCTAssertEqual(parse(#"{"ItemId":{"Id":"EVENT"},"Attachments":null}"#), [])
+        XCTAssertEqual(OWACalendarEventAttachmentsParser.attachments(fromJSONData: Data("not json".utf8)), [])
+    }
+}

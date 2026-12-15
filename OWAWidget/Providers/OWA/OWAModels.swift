@@ -39,6 +39,7 @@ struct OWACalendarItem: Decodable {
     /// Global Object ID of the meeting, hex. `GetCalendarEvent` returns it, `GetCalendarView`
     /// does not (and ignores a request for it).
     let UID: String?
+    let HasAttachments: Bool?
 
     init(
         ItemId: OWAItemId?,
@@ -64,7 +65,8 @@ struct OWACalendarItem: Decodable {
         InstanceKey: String? = nil,
         SeriesId: String? = nil,
         IsRecurring: Bool? = nil,
-        UID: String? = nil
+        UID: String? = nil,
+        HasAttachments: Bool? = nil
     ) {
         self.ItemId = ItemId
         self.Subject = Subject
@@ -90,6 +92,7 @@ struct OWACalendarItem: Decodable {
         self.SeriesId = SeriesId
         self.IsRecurring = IsRecurring
         self.UID = UID
+        self.HasAttachments = HasAttachments
     }
 
     init(from decoder: Decoder) throws {
@@ -118,13 +121,14 @@ struct OWACalendarItem: Decodable {
         SeriesId = try c.decodeIfPresent(String.self, forKey: .SeriesId)
         IsRecurring = try c.decodeIfPresent(Bool.self, forKey: .IsRecurring)
         UID = try c.decodeIfPresent(String.self, forKey: .UID)
+        HasAttachments = try c.decodeIfPresent(Bool.self, forKey: .HasAttachments)
     }
 
     private enum CodingKeys: String, CodingKey {
         case ItemId, Subject, Start, End, IsAllDayEvent, IsCancelled, IsOrganizer, Categories
         case Location, Organizer, TextBody, Body, UniqueBody, NormalizedBody, Preview
         case JoinOnlineMeetingUrl, RequiredAttendees, OptionalAttendees
-        case ResponseType, IsResponseRequested, InstanceKey, SeriesId, IsRecurring, UID
+        case ResponseType, IsResponseRequested, InstanceKey, SeriesId, IsRecurring, UID, HasAttachments
     }
 
     private struct OWAEncodedCategory: Decodable {
