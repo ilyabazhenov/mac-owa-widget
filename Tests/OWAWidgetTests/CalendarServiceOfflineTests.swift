@@ -460,6 +460,35 @@ final class CalendarServiceOfflineTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    /// A meeting's card and the agenda offer "Try again": with a rejected password each try would
+    /// be one more attempt towards an AD lockout.
+    func testRejectedPasswordStopsFurtherDetailRequests() async throws {
+        let provider = CountingDetailsProvider(failure: OWAError.authenticationFailed("rejected"))
+        let service = makeAttendeesService(provider: provider, events: [])
+        for _ in 0..<3 {
+            do {
+                _ = try await service.loadDetails(for: makeEvent(id: "evt", accountID: provider.account.id))
+                XCTFail("expected a failure")
+            } catch {}
+        }
+        XCTAssertTrue(service.syncStatus.blocksSync)
+        let calls = await provider.callCount
+        XCTAssertEqual(calls, 1)
+    }
+
+    /// The calendars of this Mac have no password to reject.
+    func testLocalCalendarDetailsLoadWhileExchangeIsBlocked() async throws {
+        let provider = CountingDetailsProvider(
+            result: CalendarEventDetails(attendees: [], body: "Agenda"),
+            account: CalendarAccount(displayName: "iCloud", serverURL: "", email: "", accountType: .eventKit)
+        )
+        let service = makeAttendeesService(provider: provider, events: [])
+        service.reportExternalRequestFailure(OWAError.authenticationFailed("rejected"), context: "test")
+        XCTAssertTrue(service.syncStatus.blocksSync)
+        let details = try await service.loadDetails(for: makeEvent(id: "evt", accountID: provider.account.id))
+        XCTAssertEqual(details.body, "Agenda")
+    }
+
     private func makeAttendeesService(
         provider: any CalendarProvider,
         events: [CalendarEvent]
@@ -499,12 +528,18 @@ final class CalendarServiceOfflineTests: XCTestCase {
 }
 
 private actor CountingDetailsProvider: CalendarProvider {
-    let account = CalendarAccount(displayName: "Test", serverURL: "example.com", email: "a@b.c")
+    let account: CalendarAccount
     private let result: CalendarEventDetails
+    private let failure: Error?
     private(set) var callCount = 0
 
-    init(result: CalendarEventDetails) {
+    init(
+        result: CalendarEventDetails = CalendarEventDetails(attendees: [], body: nil), failure: Error? = nil,
+        account: CalendarAccount = CalendarAccount(displayName: "Test", serverURL: "example.com", email: "a@b.c")
+    ) {
         self.result = result
+        self.failure = failure
+        self.account = account
     }
 
     func fetchEvents(from start: Date, to end: Date) async throws -> [CalendarEvent] { [] }
@@ -512,6 +547,7 @@ private actor CountingDetailsProvider: CalendarProvider {
 
     func fetchDetails(for event: CalendarEvent) async throws -> CalendarEventDetails {
         callCount += 1
+        if let failure { throw failure }
         return result
     }
 }

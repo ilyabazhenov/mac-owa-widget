@@ -278,6 +278,32 @@ final class MeetingAttachmentsModelTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: changed.path))
     }
 
+    func testDisguisedNamesLoseTheirDisguise() {
+        let names = [
+            "Invoice\u{202E}fdp.app": "Invoicefdp.app",
+            "a\u{2066}b\u{2069}\u{200E}.pdf": "ab.pdf",
+            "re\u{200B}port\u{FEFF}.pdf": "report.pdf",
+            "report.pdf\(String(repeating: " ", count: 60)).app": "report.pdf .app",
+            "report.pdf\(String(repeating: "\u{2800}", count: 60)).app": "report.pdf .app",
+            "a\r\nb\u{2028}c\u{0}d\t.txt ": "a b c d .txt",
+            "\u{202E}": "",
+        ]
+        for (name, expected) in names { XCTAssertEqual(MailAttachmentInfo.readableName(name), expected) }
+        for name in ["План 2026.xlsx", "דוח.pdf", "👩‍💻 ❤️.png", "می‌خواهم.docx", "🏴󠁧󠁢󠁥󠁮󠁧󠁿.txt"] {
+            XCTAssertEqual(MailAttachmentInfo.readableName(name), name)
+        }
+        XCTAssertEqual(MailAttachmentFiles.safeFileName("\u{202E}../\u{200B}.ssh"), "_.ssh")
+        XCTAssertEqual(MailAttachmentFiles.safeFileName("\u{200B}..\u{200B}"), "attachment")
+    }
+
+    func testNamesAreCleanedAsTheyArrive() {
+        func name(_ raw: String) -> String? {
+            OWAMailParsers.attachment(from: ["AttachmentId": ["Id": "A"], "Name": raw])?.name
+        }
+        XCTAssertEqual(name("Invoice\u{202E}fdp.app"), "Invoicefdp.app")
+        XCTAssertEqual(name("\u{200B}"), "attachment")
+    }
+
     func testStaleCopiesGoFreshOnesStay() throws {
         let files = FileManager.default
         let copy = previews.appendingPathComponent("copy", isDirectory: true)

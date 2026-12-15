@@ -1964,7 +1964,7 @@ final class MCPCalendarTools {
             detailsCache.store(details, for: event)
             return .available(attendees: details.attendees, body: details.body, attachments: details.attachments, source: "network")
         } catch {
-            accessGuard.report(error)
+            // `loadDetails` has reported it to the circuit breaker.
             if case CalendarProviderError.notSupported = error {
                 return giveUp(reason: "This calendar does not provide meeting details.", stop: false)
             }

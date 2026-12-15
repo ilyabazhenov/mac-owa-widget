@@ -977,6 +977,17 @@ final class MCPCalendarToolsTests: XCTestCase {
         XCTAssertEqual(calls.count, 1)
     }
 
+    /// One ambiguous 401 is a blip, two in a row pause sync: one request must not count as two.
+    func testFailedDetailsRequestCountsOnce() async {
+        let provider = DetailsProvider(account: exchange, attendeesByID: [:], error: OWAError.httpError(401, "stale"))
+        let (tools, service) = makeTools(events: [event("a", day: 6, hour: 10)], provider: provider)
+        let arguments: [String: JSONValue] = ["event_id": .string(MCPEventID.short("a"))]
+        _ = await tools.call(name: "get_event_details", arguments: arguments)
+        XCTAssertFalse(service.syncStatus.blocksSync)
+        _ = await tools.call(name: "get_event_details", arguments: arguments)
+        XCTAssertTrue(service.syncStatus.blocksSync)
+    }
+
     func testUnknownEventID() async {
         let (tools, _) = makeTools(events: [])
         let result = await tools.call(name: "get_event_details", arguments: ["event_id": "0123456789ab"])

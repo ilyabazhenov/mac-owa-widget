@@ -298,6 +298,25 @@ struct MailAttachmentInfo: Identifiable, Hashable, Sendable, Codable {
     let contentID: String?
     /// An attached message (`ItemAttachment`): opened in OWA, not here.
     let isItemAttachment: Bool
+
+    /// A sender's file name as it is shown and saved: without characters that draw nothing or
+    /// reorder the rest (`Invoice`, U+202E, `fdp.app` is drawn as `Invoiceppa.pdf`), and with line breaks
+    /// and runs of spaces, which push the extension out of sight, as one space.
+    static func readableName(_ name: String) -> String {
+        let scalars = Array(name.unicodeScalars)
+        let hidden = MCPMeetingTextPolicy.hiddenCharacters(scalars)
+        var result = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            let isBlank = scalar.properties.isWhitespace || scalar.properties.generalCategory == .control || scalar.value == 0x2800
+            if isBlank {
+                if let last = result.last, last != " " { result.append(" ") }
+            } else if !hidden.contains(index) {
+                result.append(scalar)
+            }
+        }
+        if result.last == " " { result.removeLast() }
+        return String(result)
+    }
 }
 
 enum MailMeetingStatus: Hashable, Sendable {

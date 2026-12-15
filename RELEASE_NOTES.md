@@ -5,12 +5,16 @@
 - **Вложения встреч.** Файлы, приложенные к встрече, видны в её карточке и в повестке окна почты: клик открывает быстрый просмотр, рядом кнопка «Сохранить». В таймлайне и поиске такие встречи отмечены скрепкой. Просмотр и сохранение вложений из поповера больше не прячутся под ним.
 - **MCP: вложения встреч.** `get_event_details` показывает файлы, приложенные к встрече, а `get_mail_attachment` их скачивает (за «Давать скачивать вложения», доступ к почте не нужен); в списках у таких встреч `has_attachments`.
 - **Таймлайн.** У пересекающихся встреч строка со временем больше не сминается: время видно целиком, «Орг.» не переносится, а если места мало, пропадают имя организатора, «Орг.» и значки.
+- **Имена вложений без маскировки.** Из имени файла в письме или встрече убираются невидимые символы, символы смены направления текста и длинные цепочки пробелов: ими можно было выдать программу за документ.
+- **Меньше риска блокировки учётной записи.** Когда сервер отверг пароль, карточка встречи и повестка больше не делают запросов к нему, пока вы не введёте пароль заново.
 
 ### EN
 
 - **Meeting attachments.** A meeting's card and the mail window's agenda list the files attached to it: a click opens Quick Look, with a "Save" button beside it. The timeline and search mark such meetings with a paperclip. Previews and save dialogs opened from the popover no longer hide behind it.
 - **MCP: meeting attachments.** `get_event_details` lists the files attached to a meeting and `get_mail_attachment` downloads them (behind "Let assistants download attachments", no access to mail needed); lists mark such meetings with `has_attachments`.
 - **Timeline.** The time line of overlapping meetings no longer gets squeezed: the time stays whole, "Host" stays on one line, and when space is short the organizer's name, "Host" and the marks go.
+- **Attachment names without disguise.** File names in emails and meetings lose invisible characters, text direction controls and long runs of spaces, which could pass a program off as a document.
+- **Less risk of an account lockout.** Once the server has rejected the password, a meeting's card and the agenda make no more requests to it until you enter the password again.
 
 ## v1.0.66 - 2026-12-09
 

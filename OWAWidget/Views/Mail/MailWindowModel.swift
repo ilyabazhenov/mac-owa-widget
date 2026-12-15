@@ -217,9 +217,9 @@ enum MailAttachmentFiles {
         return url
     }
 
-    /// A file name safe to write: no path separators, no leading dots.
+    /// A file name safe to write: no path separators, no leading dots, nothing that hides.
     static func safeFileName(_ name: String) -> String {
-        var cleaned = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        var cleaned = MailAttachmentInfo.readableName(name).replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         while cleaned.hasPrefix(".") { cleaned.removeFirst() }
         return cleaned.isEmpty ? "attachment" : String(cleaned.prefix(200))
     }

@@ -67,7 +67,7 @@ final class MCPAccessGuard {
         }
     }
 
-    func report(_ error: Error, context: String = "mcp.getCalendarEvent") {
+    func report(_ error: Error, context: String) {
         calendarService.reportExternalRequestFailure(error, context: context)
     }
 

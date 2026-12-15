@@ -24,38 +24,41 @@ enum MCPMeetingTextPolicy {
     /// Characters that draw nothing, other than the joiners, variation selectors and tags inside
     /// the emoji and scripts that need them.
     static func containsHiddenCharacters(_ text: String) -> Bool {
-        let scalars = Array(text.unicodeScalars)
+        !hiddenCharacters(Array(text.unicodeScalars)).isEmpty
+    }
+
+    /// Positions of the characters `containsHiddenCharacters` objects to.
+    static func hiddenCharacters(_ scalars: [Unicode.Scalar]) -> Set<Int> {
         let flagTags = subdivisionFlagTags(scalars)
-        for (index, scalar) in scalars.enumerated() {
+        return Set(scalars.indices.filter { index in
+            let scalar = scalars[index]
             let value = scalar.value
             if scalar.properties.generalCategory == .control {
-                if value == 0x09 || value == 0x0A || value == 0x0D { continue }
+                if value == 0x09 || value == 0x0A || value == 0x0D { return false }
                 return true
             }
             // A blank Braille cell is an ordinary symbol, not default-ignorable, yet draws nothing:
             // a run of them wraps into empty lines that push the rest of a field below what the
             // panel shows. The other Braille patterns draw dots and pass.
             if value == 0x2800 { return true }
-            guard scalar.properties.isDefaultIgnorableCodePoint else { continue }
+            guard scalar.properties.isDefaultIgnorableCodePoint else { return false }
             let previous = index > 0 ? scalars[index - 1] : nil
             let next = index + 1 < scalars.count ? scalars[index + 1] : nil
             switch value {
             case 0x200C, 0x200D:
                 // ZWNJ / ZWJ: between letters of scripts that shape with them (Persian, Indic),
                 // and ZWJ between the parts of an emoji sequence.
-                if let previous, let next, usesJoiners(previous), usesJoiners(next) { continue }
-                if value == 0x200D, let previous, let next, isEmojiPart(previous), next.properties.isEmoji { continue }
+                if let previous, let next, usesJoiners(previous), usesJoiners(next) { return false }
+                if value == 0x200D, let previous, let next, isEmojiPart(previous), next.properties.isEmoji { return false }
                 return true
             case 0xFE0E, 0xFE0F:
                 // Text or emoji presentation, once, right after a character that has both.
-                if let previous, previous.properties.isEmoji, !previous.properties.isDefaultIgnorableCodePoint { continue }
+                if let previous, previous.properties.isEmoji, !previous.properties.isDefaultIgnorableCodePoint { return false }
                 return true
             default:
-                if flagTags.contains(index) { continue }
-                return true
+                return !flagTags.contains(index)
             }
-        }
-        return false
+        })
     }
 
     /// Spaces that look like a plain one become one, trailing spaces go: the panel cannot show

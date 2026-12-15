@@ -1233,6 +1233,9 @@ final class CalendarService: ObservableObject {
     /// and caches both back onto the event in `events`. Returns the cached payload immediately if
     /// already loaded, so re-opening the same meeting performs no network request until the next
     /// sync replaces the event.
+    ///
+    /// Like every request to Exchange, it stops at a blocked sync and feeds the circuit breaker, so
+    /// callers must not report the error again: an ambiguous 401 would count twice.
     func loadDetails(for event: CalendarEvent) async throws -> CalendarEventDetails {
         if let cached = events.first(where: { $0.id == event.id }), let attendees = cached.detailedAttendees,
            // Details cached by a version that did not read attachments: load them once more.
@@ -1245,7 +1248,16 @@ final class CalendarService: ObservableObject {
         guard let provider = providers.first(where: { $0.account.id == event.accountID }) else {
             throw CalendarProviderError.notSupported
         }
-        let details = try await provider.fetchDetails(for: event)
+        // Calendars on this Mac make no requests: a blocked Exchange account does not concern them.
+        let isRemote = provider.account.accountType != .eventKit
+        guard !isRemote || !syncStatus.blocksSync else { throw MailError.blocked(MailService.blockedMessage) }
+        let details: CalendarEventDetails
+        do {
+            details = try await provider.fetchDetails(for: event)
+        } catch {
+            if isRemote { reportExternalRequestFailure(error, context: "meeting.details") }
+            throw error
+        }
         if let idx = events.firstIndex(where: { $0.id == event.id }) {
             events[idx] = events[idx].withDetails(details)
         }
@@ -1332,7 +1344,7 @@ final class CalendarService: ObservableObject {
         }
     }
 
-    /// Feeds a failure of a request made outside this service (the MCP server's detail loads)
+    /// Feeds a failure of a request made outside sync (mail, meeting details, the MCP server)
     /// into the same circuit breaker as sync. Without it an agent looping over meetings with a
     /// rejected password would keep submitting credentials — each OWA call re-authenticates once
     /// on 401/440 — and walk the domain account into an AD lockout.

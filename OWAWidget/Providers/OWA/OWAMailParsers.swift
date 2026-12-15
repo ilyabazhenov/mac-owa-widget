@@ -321,10 +321,10 @@ enum OWAMailParsers {
     static func attachment(from dict: [String: Any]) -> MailAttachmentInfo? {
         guard let id = idValue(dict["AttachmentId"]) else { return nil }
         let type = dict["__type"] as? String ?? ""
-        let name = string(dict["Name"]) ?? "attachment"
+        let name = MailAttachmentInfo.readableName(string(dict["Name"]) ?? "")
         return MailAttachmentInfo(
             id: id,
-            name: name,
+            name: name.isEmpty ? "attachment" : name,
             contentType: string(dict["ContentType"]) ?? "application/octet-stream",
             size: int(dict["Size"]) ?? 0,
             isInline: bool(dict["IsInline"]),
