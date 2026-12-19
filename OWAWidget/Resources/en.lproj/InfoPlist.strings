@@ -3,3 +3,6 @@
 "CFBundleName" = "OWA Widget";
 "NSCalendarsUsageDescription" = "OWA Widget reads the calendars this Mac already syncs so it can show your next meeting and its join link.";
 "NSCalendarsFullAccessUsageDescription" = "OWA Widget reads the calendars this Mac already syncs so it can show your next meeting and its join link.";
+"NSDocumentsFolderUsageDescription" = "OWA Widget reads a file from Documents when you or your AI assistant attach it to an email.";
+"NSDesktopFolderUsageDescription" = "OWA Widget reads a file from the Desktop when you or your AI assistant attach it to an email.";
+"NSDownloadsFolderUsageDescription" = "OWA Widget reads a file from Downloads when you or your AI assistant attach it to an email.";

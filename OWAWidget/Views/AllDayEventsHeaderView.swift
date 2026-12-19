@@ -7,6 +7,7 @@ struct AllDayEventsHeaderView: View {
     var selectedEventID: String? = nil
     var onSelect: (CalendarEvent) -> Void = { _ in }
 
+    @EnvironmentObject private var calendarService: CalendarService
     @EnvironmentObject private var localization: LocalizationService
 
     private let pillSpacing: CGFloat = 4
@@ -74,6 +75,7 @@ struct AllDayEventsHeaderView: View {
                 )
         }
         .buttonStyle(.plain)
+        .meetingCopyContextMenu(event, localization: localization, service: calendarService)
         .accessibilityLabel(localization.tr("meeting.allday.pill.a11y", event.title))
         .accessibilityHint(localization.tr("a11y.meeting.open.details.hint"))
     }

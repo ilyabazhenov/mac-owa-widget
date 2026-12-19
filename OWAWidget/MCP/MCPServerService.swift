@@ -112,6 +112,7 @@ final class MCPServerService: ObservableObject {
             guard canReadMail != oldValue else { return }
             if !canReadMail {
                 canSendMail = false
+                canAttachFiles = false
                 canOrganizeMail = false
                 canArrangeMail = false
                 // Not `canDownloadAttachments`: it also serves meetings, and an email's files are
@@ -124,8 +125,17 @@ final class MCPServerService: ObservableObject {
     @Published var canSendMail: Bool {
         didSet {
             guard canSendMail != oldValue else { return }
+            if !canSendMail { canAttachFiles = false }
             settingsChanged()
             MCPDebugLog.log("mailSend=\(canSendMail)")
+        }
+    }
+    /// Files from the Mac in `prepare_mail`; needs `canSendMail`.
+    @Published var canAttachFiles: Bool {
+        didSet {
+            guard canAttachFiles != oldValue else { return }
+            settingsChanged()
+            MCPDebugLog.log("mailAttachFiles=\(canAttachFiles)")
         }
     }
     /// Marking threads read or unread (`set_mail_read`); needs `canReadMail`.
@@ -189,6 +199,7 @@ final class MCPServerService: ObservableObject {
         canOrganizeMail = settings.mailRead && settings.mailOrganize
         canArrangeMail = settings.mailRead && settings.mailArrange
         canDownloadAttachments = settings.mailAttachments
+        canAttachFiles = settings.isOn(.attachFiles)
         settingsSnapshot = MCPSettingsSnapshot(settings)
     }
 
@@ -202,6 +213,7 @@ final class MCPServerService: ObservableObject {
             mailOrganize: canReadMail && canOrganizeMail,
             mailArrange: canReadMail && canArrangeMail,
             mailAttachments: canDownloadAttachments,
+            mailAttachFiles: canReadMail && canSendMail && canAttachFiles,
             cancelMeetings: canCancelMeetings,
             respondMeetings: canRespondMeetings
         )
@@ -240,6 +252,7 @@ final class MCPServerService: ObservableObject {
             canOrganize: { [settingsSnapshot] in settingsSnapshot.current.isOn(.markMail) },
             canArrange: { [settingsSnapshot] in settingsSnapshot.current.isOn(.arrangeMail) },
             canDownloadAttachments: { [settingsSnapshot] in settingsSnapshot.current.serverEnabled && settingsSnapshot.current.isOn(.downloadAttachments) },
+            canAttachFiles: { [settingsSnapshot] in settingsSnapshot.current.serverEnabled && settingsSnapshot.current.isOn(.attachFiles) },
             readMarker: mailService,
             arrangeObserver: mailService,
             meetingCalendar: calendarTools

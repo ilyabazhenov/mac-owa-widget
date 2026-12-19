@@ -237,6 +237,7 @@
 "meeting.rsvp.response.sent" = "Response sent";
 "meeting.rsvp.pending.help" = "Awaiting your response";
 "meeting.rsvp.error.provider.not.supported" = "This calendar does not support meeting responses.";
+"meeting.rsvp.error.cancelled" = "The organizer cancelled this meeting, so it can no longer be answered.";
 "meeting.rsvp.error.send.failed" = "Failed to send response";
 "a11y.meeting.rsvp.pending" = "Awaiting response";
 
@@ -662,8 +663,7 @@
 "mail.compose.external" = "This leaves your organization: %@";
 "mail.compose.invalid" = "Not email addresses: %@";
 "mail.compose.quoted" = "%@ wrote, %@ — Exchange adds the quote";
-"mail.compose.forwardAttachments" = "Goes along: %@";
-"mail.compose.noAttachments" = "Paste or drag pictures right into the text. Attach files in OWA.";
+"mail.compose.noAttachments" = "Paste or drag pictures right into the text. Attach files with Attach or drag them into the window.";
 "mail.compose.imagesTooLarge" = "The pictures take %@, and Exchange accepts at most %@: remove some of them.";
 "mail.compose.saveDraft" = "Save Draft";
 "mail.compose.send" = "Send";
@@ -984,3 +984,58 @@
 "preferences.invitations.replySection" = "Answering invitations";
 "preferences.invitations.notifyOrganizer" = "Tell the organizer about my answer";
 "preferences.invitations.notifyOrganizer.hint" = "Where “Tell the organizer” starts in the meeting card and the bell in the invitation panel; you can change it before each answer. Without it the answer stays in your calendar only and the organizer sees “no response”.";
+
+/* Invitation panel: what else is on at the meeting's time */
+"invitations.conflict.free" = "Free, no overlaps";
+"invitations.conflict.series.free" = "Free in all occurrences (%d)";
+"invitations.conflict.single" = "Overlaps: %1$@ %2$@";
+"invitations.conflict.tentative" = "Overlaps a tentative meeting: %1$@ %2$@";
+"invitations.conflict.multiple" = "Overlaps meetings (%1$d): %2$@";
+"invitations.conflict.more" = "and %d more";
+"invitations.conflict.series" = "Overlaps in occurrences: %1$d of %2$d — %3$@";
+
+/* Deleting a cancelled meeting: nobody is told, it goes to Deleted Items */
+"meeting.cancelled.delete" = "Delete from calendar";
+"meeting.cancelled.deleting" = "Deleting…";
+"meeting.cancelled.retry" = "Retry";
+"meeting.cancelled.deleted" = "Deleted from the calendar; the meeting is in Deleted Items in mail";
+"meeting.cancelled.deleted.part" = "Deleted %1$d of %2$d";
+"meeting.cancelled.delete.failed" = "Could not delete: %@";
+"meeting.cancelled.banner" = "The organizer cancelled this meeting";
+"meeting.cancelled.delete.help" = "Nobody gets an email. The meeting can be restored from Deleted Items in mail.";
+"meeting.cancelled.delete.all" = "Delete all cancelled (%d)…";
+"meeting.cancelled.delete.all.title" = "Delete cancelled meetings (%d)?";
+"meeting.cancelled.delete.all.note" = "They go to Deleted Items in mail. The organizers are not told.";
+"meeting.cancelled.delete.all.confirm" = "Delete (%d)";
+"meeting.cancelled.delete.all.keep" = "Keep";
+"meeting.cancelled.series" = "%@, whole series";
+
+/* Compose: attachments */
+"mail.compose.attach" = "Attach";
+"mail.compose.attach.help" = "Attach files (⇧⌘A)";
+"mail.compose.attachments.total" = "Attachments (%1$d): %2$@ of %3$@";
+"mail.compose.attachments.tooLarge" = "More than the server takes: remove some files.";
+"mail.compose.attachments.unreadable" = "Could not read: %@";
+"mail.compose.attachments.preview" = "Preview";
+"mail.compose.attachments.restore" = "Restore";
+"mail.compose.attachments.fromOriginal" = "From the forwarded email";
+"mail.compose.attachments.remove" = "Remove";
+"mail.compose.attachments.hint" = "A picture dropped into the text shows in the email; other files go as attachments.";
+"mail.compose.sending.attachments" = "Uploading attachments and sending…";
+
+/* MCP: files from the Mac in prepare_mail */
+"mcp.mail.attachFiles" = "Allow attaching files from the Mac";
+"mcp.mail.attachFiles.description" = "An assistant can attach a file from disk by its path. Hidden folders, ~/Library (except cloud folders in ~/Library/CloudStorage) and anything outside the home folder are off limits. Each file shows in the confirmation panel, where it can be opened before sending. An email from someone else could talk an assistant into sending your file out — check what goes.";
+
+/* MCP prepare_mail: attached files in the confirmation panel */
+"mcp.mail.confirm.files" = "Attachments (%1$d): %2$@";
+"mcp.mail.confirm.files.preview" = "Preview";
+"mcp.mail.confirm.files.finder" = "Show in Finder";
+"mcp.mail.confirm.files.fromDisk" = "from the Mac: %@";
+"mcp.mail.confirm.files.fromMail" = "from the email “%1$@” · %2$@";
+"mcp.mail.confirm.files.fromMeeting" = "from the meeting “%@”";
+"mcp.mail.confirm.files.fromMailbox" = "from mail";
+"mcp.mail.confirm.files.program" = "This is a program or a script: such files often carry malware.";
+"mcp.mail.confirm.files.mismatch" = "The extension does not match the contents: the file poses as another kind.";
+"mcp.mail.confirm.files.external.disk" = "A file from your Mac will leave the organization.";
+"mcp.mail.confirm.files.external.mailbox" = "An attachment from mail will leave the organization: %@";

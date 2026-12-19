@@ -10,6 +10,8 @@ struct PendingInvitationsSectionView: View {
     let horizontalPadding: CGFloat
     let onSelect: (CalendarEvent) -> Void
     let onDismiss: (MeetingInvitationGroup) -> Void
+    /// What else is on at the time of a row's meetings (`CalendarService.conflictSummary`).
+    var conflictSummary: (MeetingInvitationGroup) -> MeetingConflictSummary? = { _ in nil }
 
     private static let maxListHeight: CGFloat = 140
 
@@ -98,6 +100,9 @@ struct PendingInvitationsSectionView: View {
                         .foregroundStyle(.secondary)
                         .help(localization.tr("invitations.pending.series.help", group.occurrenceCount))
                 }
+                if let conflict = conflictSummary(group) {
+                    conflictMark(conflict)
+                }
             }
             .padding(.leading, horizontalPadding)
             .padding(.vertical, 3)
@@ -105,6 +110,17 @@ struct PendingInvitationsSectionView: View {
         }
         .buttonStyle(.plain)
         .help(event.organizer.map { localization.tr("invitations.pending.organizer", $0) } ?? event.title)
+    }
+
+    /// Only a mark: the full line is in its tooltip and in the invitation panel.
+    private func conflictMark(_ conflict: MeetingConflictSummary) -> some View {
+        let line = localization.invitationLocalization.conflictLine(conflict)
+        return Image(systemName: conflict.hasConflicts ? "rectangle.on.rectangle" : "checkmark")
+            .font(.app(.micro, weight: .semibold))
+            .foregroundStyle(conflict.hasConflicts ? Color.orange : Color.green)
+            .frame(width: 16)
+            .help(line)
+            .accessibilityLabel(line)
     }
 
     /// Short enough for a fixed column.

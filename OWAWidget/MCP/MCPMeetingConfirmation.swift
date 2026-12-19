@@ -84,8 +84,11 @@ final class MCPConfirmationWaiter {
     ///   - show: puts the question on screen with its deadline; the panel calls `answer` from
     ///     its buttons.
     ///   - close: takes the panel away once any answer has come.
+    ///   - timeoutOutcome: what the deadline counts as; `.timedOut` unless the panel says otherwise
+    ///     (prepare_mail hands an email over once its files were looked at).
     func wait(
         timeout: TimeInterval,
+        timeoutOutcome: @escaping () -> MCPConfirmationOutcome = { .timedOut },
         show: @escaping (_ deadline: Date, _ answer: @escaping (MCPConfirmationOutcome) -> Void) -> Void,
         close: @escaping () -> Void
     ) async -> MCPConfirmationOutcome {
@@ -106,7 +109,7 @@ final class MCPConfirmationWaiter {
                 timeoutTask = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(timeout))
                     guard !Task.isCancelled else { return }
-                    self?.finish(.timedOut, generation: current)
+                    self?.finish(timeoutOutcome(), generation: current)
                 }
             }
         } onCancel: {

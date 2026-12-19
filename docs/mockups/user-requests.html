@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Conflicts, cancelled meetings, attachments: all states</title>
+<link rel="stylesheet" href="mock.css"><link rel="stylesheet" href="mail.css">
+<style>
+/* Plan: docs/superpowers/plans/2026-12-19-user-requests.md. Open with ?lang=ru (&theme=light for the light theme). */
+body{width:1560px;background:#dcdce1}
+html.dark body{background:#141416}
+html,body{overflow:visible}
+.board{padding:32px 28px 40px;display:flex;flex-direction:column;gap:34px}
+.board h1{font-size:20px;font-weight:600}
+.lead{font-size:13px;color:var(--fg2);margin-top:4px;max-width:900px;line-height:1.45}
+.sec-h{font-size:15px;font-weight:600;margin-bottom:4px}
+.sec-n{font-size:12px;color:var(--fg2);margin-bottom:14px;max-width:1000px;line-height:1.45}
+.states{display:flex;flex-wrap:wrap;gap:26px 20px;align-items:flex-start}
+.state{display:flex;flex-direction:column;gap:8px}
+.cap{font-size:12px;font-weight:600}
+.cap small{display:block;font-size:11px;font-weight:400;color:var(--fg2);margin-top:2px;max-width:360px;line-height:1.4}
+.state.wide .cap small{max-width:440px}
+
+/* invitation panel (MeetingInvitationBannerView): 360 pt, accent tint, rows split by dividers */
+.ip{width:360px;border-radius:12px;overflow:hidden;position:relative;
+  background:linear-gradient(color-mix(in srgb,var(--accent) 10%,transparent),color-mix(in srgb,var(--accent) 10%,transparent)),var(--ctl);
+  box-shadow:0 3px 8px rgba(0,0,0,.16),inset 0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent);padding-bottom:4px}
+.ip-h{display:flex;align-items:center;gap:8px;padding:10px 12px 8px;font-size:13px;font-weight:600}
+.ip-r{padding:8px 12px;display:flex;flex-direction:column;gap:4px}
+.ip-d{height:1px;background:var(--sep);margin:0 12px}
+.k{font-size:11px;font-weight:600}
+.ip-t{font-size:13px;font-weight:600;line-height:1.3}
+.fn{font-size:11.5px;color:var(--fg2);line-height:1.35}
+.rb{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;padding:4px 7px;border-radius:6px;background:var(--ctl);box-shadow:inset 0 0 0 1px var(--sep);white-space:nowrap}
+.bell{width:24px;height:22px;display:grid;place-items:center}
+.cf{display:flex;align-items:flex-start;gap:5px;font-size:11.5px;line-height:1.35}
+.cf .ico{margin-top:1.5px;flex:none}
+.cf b{font-weight:600}
+.cf .nowrap{min-width:0}
+.lnk{color:var(--accent);font-size:11.5px;font-weight:600}
+.hl-new{outline:2px dashed color-mix(in srgb,var(--accent) 70%,transparent);outline-offset:3px;border-radius:4px}
+
+/* popover section rows */
+.pend{width:456px;border-radius:10px;background:var(--win);box-shadow:var(--shadow);overflow:hidden}
+.pend-r{display:flex;align-items:center;gap:8px;padding:7px 12px;font-size:12px;border-top:1px solid var(--sep)}
+.pend-r .t{flex:1;min-width:0}
+.dotc{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;flex:none}
+
+/* compose */
+.fmt{display:flex;align-items:center;gap:13px;padding:6px 14px;border-bottom:1px solid var(--sep);font-size:12px;color:var(--fg2)}
+.fmt .clipbtn{display:inline-flex;align-items:center;gap:5px;color:var(--fg);padding:2px 7px;border-radius:6px;background:color-mix(in srgb,var(--fg) 7%,transparent)}
+.atts{padding:8px 14px;border-bottom:1px solid var(--sep);display:flex;flex-direction:column;gap:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip3{display:inline-flex;align-items:center;gap:7px;padding:4px 6px 4px 5px;border-radius:7px;font-size:12px;max-width:190px;
+  box-shadow:inset 0 0 0 1px var(--sep);background:color-mix(in srgb,var(--fg) 3%,transparent)}
+.chip3 .ft{width:20px;height:24px;border-radius:3px;display:grid;place-items:center;font-size:7px;font-weight:700;color:#fff;flex:none}
+.chip3 .nm{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+.chip3 .nm span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip3 .sz{font-size:10.5px;color:var(--fg2)}
+.chip3.off{opacity:.5}.chip3.off .nm span:first-child{text-decoration:line-through}
+.chip3.sel{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.tot{font-size:11px;color:var(--fg2);display:flex;align-items:center;gap:6px}
+.drop{position:absolute;inset:94px 10px 54px;border-radius:10px;border:2px dashed var(--accent);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  background:color-mix(in srgb,var(--accent) 10%,color-mix(in srgb,var(--win) 85%,transparent));font-size:13px;font-weight:600;color:var(--accent)}
+.btn.off{opacity:.45}
+.from-ai{display:flex;gap:8px;align-items:center;font-size:12px;padding:7px 14px;border-bottom:1px solid var(--sep);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+
+/* assistant panel attachments */
+.cp-att{display:flex;flex-direction:column;border-radius:8px;box-shadow:inset 0 0 0 1px var(--sep);overflow:hidden}
+.ar{display:flex;align-items:center;gap:9px;padding:7px 9px;font-size:12px}
+.ar+.ar{border-top:1px solid var(--sep)}
+.ar .ft{width:24px;height:28px;border-radius:4px;display:grid;place-items:center;font-size:7.5px;font-weight:700;color:#fff;flex:none}
+.ar .nm{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;line-height:1.25}
+.ar .nm>span:first-child{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ar .src{font-size:10.5px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ar .sz{font-size:11px;color:var(--fg2);flex:none}
+.ar.hov{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.ar.warn{background:color-mix(in srgb,var(--orange) 10%,transparent)}
+.vbtn{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;padding:3px 7px;border-radius:6px;background:color-mix(in srgb,var(--fg) 8%,transparent);flex:none}
+.wtag{font-size:10px;font-weight:600;color:var(--orange);background:color-mix(in srgb,var(--orange) 15%,transparent);padding:1px 6px;border-radius:99px;white-space:nowrap}
+.cp-person{flex-wrap:wrap}
+.cpanel{position:relative}
+.ql{position:absolute;width:390px;height:470px;border-radius:10px;background:var(--win);overflow:hidden;display:flex;flex-direction:column;
+  box-shadow:0 22px 50px -8px rgba(0,0,0,.55),0 0 0 .5px rgba(0,0,0,.3)}
+.ql-tb{height:34px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;font-weight:600;border-bottom:1px solid var(--sep);position:relative}
+.ql-tb .traffic{position:static}
+.ql-pg{flex:1;background:color-mix(in srgb,var(--fg) 12%,transparent);display:flex;justify-content:center;padding:16px}
+.page{width:250px;background:#fff;color:#222;border-radius:2px;box-shadow:0 2px 8px rgba(0,0,0,.25);padding:20px 18px;display:flex;flex-direction:column;gap:7px;font-size:8px}
+.page .l{height:5px;border-radius:2px;background:#d7d7dc}
+.page h4{font-size:11px;font-weight:700;color:#111}
+</style>
+</head><body><div id="s"></div>
+<script src="mock.js"></script><script src="mail-mock.js"></script>
+<script>
+Object.assign(P, {
+  calX: '<rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M9.5 13l5 5M14.5 13l-5 5"/>',
+  alert: '<circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5M12 16.5h.01"/>',
+  overlap: '<rect x="2.5" y="4" width="12" height="9" rx="2"/><rect x="9.5" y="11" width="12" height="9" rx="2"/>',
+  repeat: '<path d="M17 2.5 20.5 6 17 9.5M3.5 11V9a3 3 0 0 1 3-3h14M7 21.5 3.5 18 7 14.5M20.5 13v2a3 3 0 0 1-3 3h-14"/>',
+  finder: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 3v18M8 9v1.5M16 9v1.5M8 15.5c2.4 1.6 5.6 1.6 8 0"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/>',
+});
+const ORANGE = 'var(--orange)', GREEN = 'var(--green)', RED = 'var(--red)';
+const state = (n, t, d, html) => `<div class="state"><div class="cap">${n}. ${t}<small>${d}</small></div>${html}</div>`;
+const cf = (ic, html, color) => `<div class="cf" style="color:${color}">${icon(ic, 11, color, 2.4)}<span>${html}</span></div>`;
+
+// ---------- 1. Conflicts in the invitation panel ----------
+const FREE = cf('check', 'Свободно, пересечений нет', GREEN);
+const ONE = cf('overlap', '<span>Пересекается: <b>14:00–15:00</b> Планёрка продукта</span>', ORANGE);
+const MANY = cf('overlap', '<span>Пересекается с 3 встречами: Планёрка продукта, Обед с командой и ещё 1</span>', ORANGE);
+const SERIES = cf('overlap', '<span>Пересечения в 2 из 8 повторений: пн 20 дек., пн 27 дек.</span>', ORANGE);
+const SERIES_FREE = cf('check', 'Свободно во всех 8 загруженных повторениях', GREEN);
+const MOVED = cf('overlap', '<span>На новое время пересекается: <b>16:00–17:00</b> Разбор инцидента</span>', ORANGE);
+const TENT = cf('question', '<span>Пересекается с встречей под вопросом: <b>14:30–15:00</b> Кофе с Анной</span>', ORANGE);
+
+const rsvp = `<div class="row" style="gap:6px;padding-top:2px"><span class="rb">${icon('check', 9, GREEN, 3)}Принять</span><span class="rb">${icon('question', 9, ORANGE, 3)}Под вопросом</span><span class="rb">${icon('xmark', 9, RED, 3)}Отклонить</span><span class="bell">${icon('bell', 12, 'var(--fg2)')}</span></div>`;
+const head = (title) => `<div class="ip-h">${icon('envelope', 14, 'var(--accent)', 2.4)}<span class="nowrap">${title}</span><span class="spacer"></span>${icon('xmark', 10, 'var(--fg2)', 3)}</div>`;
+function row({ kind = 'invited', title, org = PEOPLE.irina, line, conflict, buttons = true, series, extra = '', mark = false }) {
+  const K = { invited: ['Приглашение', 'var(--accent)'], rescheduled: ['Перенесена', ORANGE], cancelled: ['Отменена', RED] }[kind];
+  return `<div class="ip-r">
+    <div class="row" style="gap:4px"><span class="k" style="color:${K[1]}">${K[0]}</span><span class="fn nowrap">· от ${org}</span><span class="spacer"></span><span class="fn">Скрыть</span></div>
+    <div class="ip-t" style="${kind === 'cancelled' ? 'text-decoration:line-through' : ''}">${title}</div>
+    <div class="row" style="align-items:flex-end;gap:6px"><span class="fn" style="flex:1">${line}</span><span class="lnk">Открыть</span></div>
+    ${conflict ? `<div class="${mark ? 'hl-new' : ''}">${conflict}</div>` : ''}
+    ${buttons && kind !== 'cancelled' ? rsvp : ''}
+    ${series ? `<span style="font-size:11px" class="sec">Ответ на всю серию (${series})</span>` : ''}
+    ${extra}</div>`;
+}
+const panel = (title, rows) => `<div class="ip">${head(title)}${rows.join('<div class="ip-d"></div>')}</div>`;
+const T1 = 'Ревью квартальных целей';
+const conflicts = [
+  state('1.1', 'Время свободно', 'Пользователи просили видеть и это. Только когда данные полные: время в окне синка и синк без ошибок — иначе строки нет. Пунктир — только на макете.',
+    panel('Новое приглашение', [row({ title: T1, line: 'Завтра · 11:00–12:00', conflict: FREE, mark: true })])),
+  state('1.2', 'Одно пересечение', 'Время и название встречи, с которой пересекается. Названия — из календаря самого пользователя.',
+    panel('Новое приглашение', [row({ title: T1, line: 'Завтра · 14:00–15:00', conflict: ONE, mark: true })])),
+  state('1.3', 'Несколько пересечений', 'Одна строка, не больше двух названий: панель шириной 360 pt. Полный список — в карточке по «Открыть».',
+    panel('Новое приглашение', [row({ title: 'Стратегическая сессия: планы на 2027', line: 'пт, 24 дек. · 13:00–17:00', conflict: MANY, mark: true })])),
+  state('1.4', 'Пересечение с «под вопросом»', 'Встреча, на которую вы ответили «под вопросом» или не ответили, всё равно занимает время. Отклонённые и отменённые не считаются.',
+    panel('Новое приглашение', [row({ title: T1, line: 'Завтра · 14:00–15:00', conflict: TENT, mark: true })])),
+  state('1.5', 'Перенесли на занятое время', 'Пересечения считаем на новое время. Прежнее остаётся строкой «было».',
+    panel('Изменения в календаре', [row({ kind: 'rescheduled', title: 'Синк с мобильной командой', org: PEOPLE.alex, line: 'Завтра · 16:00–16:30<br>было: сегодня · 12:00–12:30', conflict: MOVED, buttons: false, mark: true })])),
+  state('1.6', 'Серия', 'Проверяем повторения, загруженные на 30 дней вперёд, и говорим, сколько из них заняты.',
+    panel('Новое приглашение', [row({ title: 'Еженедельный синк платформы', org: PEOPLE.dmitry, line: 'пн, 20 дек. · 10:00–10:30 · Серия (8)', conflict: SERIES, series: 8, mark: true })])),
+  state('1.7', 'Несколько строк в панели', 'Строка о пересечениях есть у приглашений и переносов. У отменённой встречи её нет: там важнее убрать встречу из календаря (раздел 2).',
+    panel('Новые приглашения · 3', [
+      row({ title: T1, line: 'Завтра · 14:00–15:00', conflict: ONE }),
+      row({ title: 'Еженедельный синк платформы', org: PEOPLE.dmitry, line: 'пн, 20 дек. · 10:00–10:30 · Серия (8)', conflict: SERIES_FREE, series: 8 }),
+      row({ kind: 'cancelled', title: 'Демо для партнёров', org: PEOPLE.pavel, line: 'чт, 23 дек. · 15:00–16:00',
+        extra: `<div class="row" style="gap:6px"><span class="rb" style="color:${RED}">${icon('trash', 10, RED, 2.4)}Удалить из календаря</span></div>` }),
+    ])),
+].join('');
+
+const pendRow = (t, d, c) => `<div class="pend-r"><span class="t nowrap">${t}</span><span class="sec tnum" style="font-size:11px">${d}</span>${c
+  ? `<span class="dotc" style="background:color-mix(in srgb,var(--orange) 16%,transparent)">${icon('overlap', 10, ORANGE, 2.4)}</span>`
+  : `<span class="dotc">${icon('check', 10, GREEN, 3)}</span>`}</div>`;
+const pending = `<div class="pend"><div class="row inv-row" style="padding:8px 12px;gap:7px;font-size:12px;font-weight:600">${icon('envelope', 11, 'var(--accent)', 2.6)}<span>Новые приглашения</span>
+  <span class="count" style="background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent);font-size:10px;padding:0 6px;border-radius:99px">3</span><span class="spacer"></span>${icon('chevU', 9, 'var(--fg2)', 3)}</div>
+  ${pendRow(T1, 'завтра, 14:00', true)}${pendRow('Еженедельный синк платформы ×8', 'пн, 10:00', false)}${pendRow('Ретро спринта 42', 'ср, 17:00', true)}</div>`;
+const conflicts2 = [
+  state('1.8', 'Раздел «Новые приглашения» в поповере', 'Только значок: оранжевый — есть пересечения, галочка — свободно. Подсказка при наведении — та же строка, что в панели.', pending),
+].join('');
+
+// ---------- 2. Deleting a cancelled meeting from the panel ----------
+const cancelledRow = (extra) => row({ kind: 'cancelled', title: 'Демо для партнёров', org: PEOPLE.pavel, line: 'чт, 23 дек. · 15:00–16:00', extra });
+const dels = [
+  state('2.1', 'Отменённая встреча в панели', 'Сейчас там только «Открыть» и «Скрыть». Удаление без вопроса: никто не получит письма, встреча лежит в «Удалённых».',
+    panel('Изменения в календаре', [cancelledRow(`<div class="row" style="gap:6px"><span class="rb" style="color:${RED}">${icon('trash', 10, RED, 2.4)}Удалить из календаря</span></div>`)])),
+  state('2.2', 'Удаляется', 'Кнопка заблокирована, пока Exchange не ответил.',
+    panel('Изменения в календаре', [cancelledRow(`<div class="row" style="gap:6px"><span class="rb" style="opacity:.6">${icon('trash', 10, 'var(--fg2)', 2.4)}Удаляем…</span></div>`)])),
+  state('2.3', 'Удалено', 'Как после ответа на приглашение: итог 2 секунды, затем строка уходит. Встреча пропадает из таймлайна сразу.',
+    panel('Изменения в календаре', [`<div class="ip-r"><div class="row" style="gap:4px"><span class="k" style="color:${RED}">Отменена</span><span class="fn">· от ${PEOPLE.pavel}</span></div>
+      <div class="ip-t" style="text-decoration:line-through">Демо для партнёров</div>${cf('check', 'Удалено из календаря, встреча в «Удалённых» в почте', GREEN)}</div>`])),
+  state('2.4', 'Не удалось', 'Ошибка в строке. После отказа входа повторять не предлагаем: каждая попытка приближает блокировку учётной записи.',
+    panel('Изменения в календаре', [cancelledRow(`${cf('alert', 'Не удалось удалить: сервер не ответил', RED)}<div class="row" style="gap:6px"><span class="rb" style="color:${RED}">${icon('trash', 10, RED, 2.4)}Повторить</span></div>`)])),
+].join('');
+
+// ---------- 3. Compose window with attachments ----------
+const FT = { PDF: '#D93025', XLSX: '#1D6F42', DOCX: '#2B579A', PNG: C.purple, ZIP: '#8E6E3C', PPTX: '#C43E1C', COMMAND: '#3A3A3C' };
+const ft = (name) => { const ext = name.split('.').pop().toUpperCase(); return `<span class="ft" style="background:${FT[ext] || '#8E8E93'}">${ext.slice(0, 4)}</span>`; };
+const chip = (name, size, o = {}) => `<span class="chip3${o.off ? ' off' : ''}${o.sel ? ' sel' : ''}">${ft(name)}<span class="nm"><span>${name}</span><span class="sz">${o.note || size}</span></span>${
+  o.off ? `<span class="lnk" style="font-size:11px">Вернуть</span>` : o.busy ? `<span style="width:12px;height:12px;border-radius:50%;border:2px solid var(--accent);border-right-color:transparent;flex:none"></span>` : icon('xmark', 9, 'var(--fg3)', 3)}</span>`;
+const fmtBar = `<div class="fmt"><b>B</b><i>I</i><u>U</u><s>S</s>${icon('list', 13, 'var(--fg2)')}${icon('link', 12, 'var(--fg2)')}<span class="spacer"></span><span class="clipbtn">${icon('clip', 12, 'var(--fg)')}Прикрепить</span></div>`;
+function compose({ title = 'Новое письмо', to = `<span class="tok">${PEOPLE.dmitry}</span>`, subject = 'Отчёт по релизу 1.3', chips = '', total = '', body, foot, banner = '', drop = '', h = 560, warn = '' } = {}) {
+  return `<div class="window" style="width:440px;height:${h}px">
+    <div class="titlebar"><span class="traffic"><i></i><i></i><i></i></span>${title}</div><div class="divider"></div>${banner}
+    <div class="cmp-row"><span class="lbl">Кому</span>${to}</div>
+    <div class="cmp-row"><span class="lbl">Тема</span><span class="nowrap">${subject}</span></div>
+    ${fmtBar}
+    ${chips ? `<div class="atts"><div class="chips">${chips}</div>${total}</div>` : ''}
+    <div class="cmp-body">${warn}${body || `<span>Дмитрий, привет!</span><span>Прикладываю отчёт по релизу и таблицу с метриками за неделю. Главное — на второй странице.</span><span>Андрей</span>`}</div>
+    <div class="divider"></div>
+    ${foot || `<div class="row" style="padding:10px 14px;gap:8px"><span class="btn">В черновики</span><span class="spacer"></span><span class="btn">Отменить</span><span class="btn primary">${icon('send', 12, '#fff')}Отправить</span></div>`}
+    ${drop}</div>`;
+}
+const tot = (text, color = 'var(--fg2)', ic = 'clip') => `<div class="tot" style="color:${color}">${icon(ic, 11, color, 2.2)}<span>${text}</span></div>`;
+const two = chip('Отчёт-релиз-1.3.pdf', '2,8 МБ') + chip('Метрики-неделя-50.xlsx', '1,4 МБ');
+const composes = [
+  state('3.1', 'Кнопка «Прикрепить»', 'В панели редактора и по ⌘⇧A. Можно выбрать несколько файлов сразу. Подсказка «Файлы прикрепляются в OWA» уходит.',
+    compose({})),
+  state('3.2', 'Файлы прикреплены', 'Полоса над текстом: тип, имя, размер, крестик. Клик по файлу открывает просмотр. Внизу итог и сколько ещё можно.',
+    compose({ chips: two, total: tot('2 файла · 4,2 МБ из 36 МБ') })),
+  state('3.3', 'Перетаскивание', 'Любой файл, брошенный на окно, становится вложением. Картинка, брошенная в текст, — как сейчас, вставляется в текст.',
+    compose({ chips: two, total: tot('2 файла · 4,2 МБ из 36 МБ'), drop: `<div class="drop">${icon('clip', 26, 'var(--accent)')}<span>Отпустите, чтобы прикрепить</span><span style="font-size:11px;font-weight:400" class="sec">Картинку можно бросить прямо в текст</span></div>` })),
+  state('3.4', 'Пересылка', 'Вложения исходного письма — в той же полосе. Ненужное можно убрать, пока письмо не ушло.',
+    compose({ title: 'Пересылка', subject: 'FW: Договор на поддержку — правки v2', to: `<span class="tok">${PEOPLE.anna}</span>`,
+      chips: chip('Договор-v2.docx', '640 КБ', { note: 'из пересылаемого письма' }) + chip('Приложение-SLA.pdf', '1,1 МБ', { off: true }) + chip('Комментарии.xlsx', '220 КБ'),
+      total: tot('2 файла · 0,9 МБ из 36 МБ · 1 убран'),
+      body: '<span>Анна, посмотри, пожалуйста, договор — нужен твой взгляд на 4.2.</span><div class="quote">Вчера, 18:12, Thomas Wright пишет:<br>Hi, please find attached the updated draft…</div>' })),
+  state('3.5', 'Слишком много', 'Сервер принимает письмо до 50 МБ, а при отправке файлы становятся на треть больше. Отправить нельзя, пока не уберёте лишнее.',
+    compose({ chips: chip('Запись-демо.mov', '31,2 МБ') + two + chip('Скриншоты.zip', '3,1 МБ'), total: tot('4 файла · 38,5 МБ из 36 МБ — уберите что-нибудь', RED, 'alert'),
+      foot: `<div class="row" style="padding:10px 14px;gap:8px"><span class="btn">В черновики</span><span class="spacer"></span><span class="btn">Отменить</span><span class="btn primary off">${icon('send', 12, '#fff')}Отправить</span></div>` })),
+  state('3.6', 'Отправка', 'Файлы загружаются в черновик по одному и без повтора: повтор после обрыва приложил бы файл дважды. Отмена во время загрузки удаляет черновик.',
+    compose({ chips: chip('Отчёт-релиз-1.3.pdf', '', { note: 'загружено' }) + chip('Метрики-неделя-50.xlsx', '', { busy: true, note: 'загружается…' }), total: tot('Загружаем вложения: 1 из 2'),
+      foot: `<div class="row" style="padding:10px 14px;gap:8px;font-size:13px">${icon('send', 13, C.accent)}<span>Отправляем…</span><span class="spacer"></span><span class="btn">Отменить</span></div>` })),
+  state('3.7', 'Сервер не принял', 'Отдельный текст для превышения предела сервера. Черновик удалён, письмо в окне осталось — можно убрать файл и повторить.',
+    compose({ chips: chip('Запись-демо.mov', '31,2 МБ') + chip('Метрики-неделя-50.xlsx', '1,4 МБ'), total: tot('2 файла · 32,6 МБ из 36 МБ'),
+      warn: `<div class="notice warn">${icon('warn', 13, C.orange)}<span>Письмо больше, чем разрешает сервер. Ничего не отправлено — уберите крупный файл или отправьте ссылку на него.</span></div>` })),
+].join('');
+
+// ---------- 4. Assistant's confirmation panel ----------
+const arow = (name, size, src, o = {}) => `<div class="ar${o.hov ? ' hov' : ''}${o.warn ? ' warn' : ''}">${ft(name)}<span class="nm"><span>${name}</span><span class="src">${src}</span>${o.tag ? `<span>${o.tag}</span>` : ''}</span>
+  <span class="sz tnum">${size}</span>${o.finder ? `<span class="vbtn" title="Показать в Finder">${icon('finder', 11, 'var(--fg)')}</span>` : ''}<span class="vbtn">${icon('eye', 11, 'var(--fg)')}Посмотреть</span></div>`;
+const attBlock = (rows, total) => `<div class="col" style="gap:5px"><span class="cp-lbl row" style="gap:6px">Вложения — уйдут вместе с письмом<span class="spacer"></span><span class="tnum">${total}</span></span><div class="cp-att">${rows.join('')}</div></div>`;
+function confirm({ head = 'Claude просит отправить письмо', ic = 'send', title, sub, to, att, warn = '', text, send = 'Отправить', left = 'Осталось 31 с', bar = 70, style = '' }) {
+  return `<div class="cpanel" style="${style}"><div class="cp-in">
+    <div class="cp-head">${icon(ic, 14, C.accent)}<span class="spacer">${head}</span><span style="font-size:11px;font-weight:400" class="tnum">${left}</span></div>
+    <div class="col" style="gap:3px"><span class="cp-title">${title}</span><span class="sec" style="font-size:12px">${sub}</span></div>
+    <div class="col" style="gap:5px"><span class="cp-lbl">Получатели</span>${to}</div>
+    ${att}${warn}
+    <div class="col" style="gap:5px"><span class="cp-lbl">Текст целиком — его получат все адресаты</span><div class="cp-box">${text}</div></div>
+  </div><div class="cp-bar"><i style="width:${bar}%"></i></div>
+  <div class="cp-foot"><span class="btn">Открыть как черновик</span><span class="spacer"></span><span class="btn">Отменить</span><span class="btn primary">${send}</span></div></div>`;
+}
+const pAnna = `<span class="cp-person">${avatar(PEOPLE.anna, 18, C.pink)}${PEOPLE.anna}<i>${MAIL.anna.e}</i></span>`;
+const pPartner = `<span class="cp-person">${avatar(PARTNER, 18, C.orange)}${PARTNER}<i style="color:var(--orange)">${MAIL.partner.e}</i><span class="tag ext">внешний</span></span>`;
+const pDmitry = `<span class="cp-person">${avatar(PEOPLE.dmitry, 18, C.green)}${PEOPLE.dmitry}<i>${MAIL.dmitry.e}</i></span>`;
+const fromMail = arow('Договор-v2.docx', '640 КБ', 'из письма «Договор на поддержку — правки v2» · Thomas Wright');
+const fromMeeting = arow('Повестка-ревью.pdf', '310 КБ', 'из встречи «Ревью квартальных целей»');
+const fromMac = (o = {}) => arow('Отчёт-релиз-1.3.pdf', '2,8 МБ', 'с Mac: ~/Documents/Отчёты', { finder: true, ...o });
+const asks = [
+  state('4.1', 'Вложение из почты или встречи', 'Ассистент ссылается на файл, который уже видел в письме или встрече. Видно, откуда он, и его можно открыть до отправки. Внешнему адресату — то же предупреждение, что в 4.2.',
+    confirm({ title: 'Договор на поддержку', sub: 'Новое письмо', to: pAnna, att: attBlock([fromMail, fromMeeting], '2 файла · 950 КБ'),
+      text: 'Анна, привет! Прикладываю договор и повестку ревью — посмотри, пожалуйста, до четверга.<br><br>Андрей' })),
+  state('4.2', 'Файл с Mac наружу', 'Самый рискованный случай: предупреждение, путь к файлу, «Показать в Finder». «Отправить» срабатывает только через 5 секунд.',
+    confirm({ title: 'Отчёт по релизу 1.3', sub: 'Новое письмо', to: pPartner, att: attBlock([fromMac()], '1 файл · 2,8 МБ'),
+      warn: `<div class="cp-warn">${icon('warn', 14, C.orange)}<span><b>Файл с вашего Mac уйдёт за пределы организации</b> — на адрес partner-corp.com. Откройте его и убедитесь, что это тот файл.</span></div>`,
+      text: 'Thomas, hi! Attaching the release 1.3 report we discussed.<br><br>Andrey', send: 'Отправить · 4', left: 'Осталось 39 с', bar: 87 })),
+  state('4.3', 'Предупреждения о файле', 'Программы и файлы, у которых расширение не совпадает с содержимым, подсвечены прямо в строке. Отправить можно — решает человек.',
+    confirm({ title: 'Скрипт для сборки', sub: 'Новое письмо', to: pDmitry,
+      att: attBlock([
+        arow('build-fix.command', '4 КБ', 'с Mac: ~/Downloads', { finder: true, warn: true, tag: `<span class="wtag">Это программа: запускается двойным щелчком</span>` }),
+        arow('счёт-декабрь.pdf', '1,2 МБ', 'с Mac: ~/Downloads', { finder: true, warn: true, tag: `<span class="wtag">Это не PDF, а архив ZIP</span>` }),
+      ], '2 файла · 1,2 МБ'),
+      text: 'Дима, вот скрипт, который чинит сборку, и счёт за декабрь.' })),
+].join('');
+
+const qlPage = `<div class="page"><h4>Отчёт по релизу 1.3</h4><span style="color:#666">Команда мобильной разработки · 17 декабря 2026</span>
+  ${[90, 100, 96, 70, 0, 100, 94, 98, 60, 0, 100, 88].map((w) => w ? `<div class="l" style="width:${w}%"></div>` : '<div style="height:4px"></div>').join('')}
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:4px">${Array(9).fill('<div class="l" style="height:12px;background:#e9e9ee"></div>').join('')}</div>
+  ${[100, 92, 97, 50].map((w) => `<div class="l" style="width:${w}%"></div>`).join('')}</div>`;
+const preview = `<div style="position:relative;width:820px;height:640px">
+  ${confirm({ title: 'Отчёт по релизу 1.3', sub: 'Новое письмо', to: pPartner, att: attBlock([fromMac({ hov: true })], '1 файл · 2,8 МБ'),
+    warn: `<div class="cp-warn">${icon('warn', 14, C.orange)}<span><b>Файл с вашего Mac уйдёт за пределы организации</b> — на адрес partner-corp.com.</span></div>`,
+    text: 'Thomas, hi! Attaching the release 1.3 report we discussed.', send: 'Отправить', left: 'Осталось 22 с', bar: 49 })}
+  <div class="ql" style="left:410px;top:60px"><div class="ql-tb"><span class="traffic"><i></i><i></i><i></i></span><span class="spacer nowrap" style="text-align:center">Отчёт-релиз-1.3.pdf</span><span class="sec" style="font-size:11px;font-weight:400">стр. 1 из 4</span></div>
+    <div class="ql-pg">${qlPage}</div>
+    <div class="row" style="padding:7px 10px;gap:6px;font-size:11px;border-top:1px solid var(--sep)" >${icon('lock', 11, 'var(--fg2)')}<span class="sec">Копия только для просмотра — ровно то, что уйдёт</span></div></div></div>`;
+
+const handoff = compose({ title: 'Новое письмо', to: `<span class="tok ext">${PARTNER} · ${MAIL.partner.e}</span>`, subject: 'Отчёт по релизу 1.3',
+  banner: `<div class="from-ai">${icon('sparkles', 13, 'var(--accent)')}<span>Письмо подготовил Claude. Время на ответ ассистенту вышло — проверьте и отправьте сами.</span></div>`,
+  chips: chip('Отчёт-релиз-1.3.pdf', '2,8 МБ'), total: tot('1 файл · 2,8 МБ из 36 МБ'),
+  warn: `<div class="notice warn">${icon('warn', 13, C.orange)}<span>Письмо уйдёт за пределы организации: <b>partner-corp.com</b></span></div>`,
+  body: '<span>Thomas, hi! Attaching the release 1.3 report we discussed.</span><span>Andrey</span>' });
+const asks2 = [
+  state('4.4', 'Просмотр', 'Клик по строке или «Посмотреть» — своё окно просмотра над панелью, скрытое при показе экрана. Таймер идёт: клиент ассистента ждёт не больше минуты.', preview),
+  state('4.5', 'Время вышло, пока смотрели', 'Если просмотр открывали и не успели, панель закрывается и сразу открывается окно письма со всем, что подготовил ассистент. Черновик не удаляется; ассистент узнаёт, что дальше вы сами.', handoff),
+].join('');
+
+document.getElementById('s').innerHTML = `<div class="board">
+  <div><h1>Пересечения в приглашениях, удаление отменённых, вложения в письмах: все состояния</h1>
+    <div class="lead">Три просьбы пользователей. План: docs/superpowers/plans/2026-12-19-user-requests.md. Имена, адреса и файлы вымышлены, 1 pt = 1 px.</div></div>
+  <div><div class="sec-h">1. Пересечения в панели приглашений</div><div class="sec-n">Новая строка под временем — у приглашений и переносов. Считается при показе по загруженному календарю, сеть не нужна. Пересечение — полуинтервалы: встреча, которая заканчивается в 14:00, с встречей в 14:00 не пересекается.</div><div class="states">${conflicts}</div><div class="states" style="margin-top:26px">${conflicts2}</div></div>
+  <div><div class="sec-h">2. Удаление отменённой из панели</div><div class="sec-n">Дополнение к разделу 4 макетов «Перенос, правка, отмена и удаление встреч» (meeting-changes.html): карточка, таймлайн, меню и «Удалить все» нарисованы там.</div><div class="states">${dels}</div></div>
+  <div><div class="sec-h">3. Вложения в окне письма</div><div class="sec-n">Новое письмо, ответ и пересылка. Предел — 36 МБ файлов на письмо: сервер принимает 50 МБ уже закодированного письма.</div><div class="states">${composes}</div></div>
+  <div><div class="sec-h">4. Письмо с вложениями от ассистента</div><div class="sec-n">Окно подтверждения prepare_mail. Каждое вложение видно и открывается до отправки; без нажатия «Отправить» ничего не уходит.</div><div class="states">${asks}</div><div class="states" style="margin-top:26px">${asks2}</div></div>
+</div>`;
+</script>
+</body></html>

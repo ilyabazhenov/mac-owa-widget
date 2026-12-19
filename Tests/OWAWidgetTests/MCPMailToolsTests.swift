@@ -215,6 +215,18 @@ final class MCPMailToolsTests: XCTestCase {
             deletedDrafts.append(ref.id)
             drafts[ref.id] = nil
         }
+
+        /// Files uploaded to each draft, in order.
+        private(set) var uploaded: [String: [MailOutgoingFile]] = [:]
+        var attachFailure: MailError?
+        func setAttachFailure(_ error: MailError?) { attachFailure = error }
+        func mailAttachFiles(_ files: [MailOutgoingFile], to draft: MailItemRef) async throws -> MailItemRef {
+            calls.append("attachFiles:\(draft.id)")
+            if let attachFailure { throw attachFailure }
+            guard drafts[draft.id] != nil else { throw MailError.notFound }
+            uploaded[draft.id, default: []] += files
+            return MailItemRef(id: draft.id, changeKey: "CK-DRAFT-FILES")
+        }
     }
 
     /// Records whether `set_mail_read` reached the marking at all.
@@ -290,7 +302,8 @@ final class MCPMailToolsTests: XCTestCase {
 
     private func makeTools(
         read: Bool = true, send: Bool = true, organize: Bool = true, arrange: Bool = true, attachments: Bool = true, marker: MCPMailReadMarking? = nil, draftWindow: Bool = true,
-        accessGuard: MCPAccessGuard? = nil, readSwitch: (() -> Bool)? = nil
+        accessGuard: MCPAccessGuard? = nil, readSwitch: (() -> Bool)? = nil, attachFiles: Bool = true, home: URL? = nil,
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) -> MCPMailTools {
         if marker == nil, mailService == nil {
             mailService = MailService(backend: service, defaults: UserDefaults(suiteName: "mcp-mail-\(UUID().uuidString)")!)
@@ -306,13 +319,16 @@ final class MCPMailToolsTests: XCTestCase {
             canOrganize: { organize },
             canArrange: { arrange },
             canDownloadAttachments: { attachments },
+            canAttachFiles: { attachFiles },
             readMarker: marker ?? mailService,
             arrangeObserver: mailService,
             meetingCalendar: calendarTools,
             // A fixed "now" a day after the fixture's message: windows such as `awaiting_days`
             // count back from the clock, and real time would age the fixture out of them.
             clock: { Self.fixtureNow },
-            timeZone: { TimeZone(identifier: "Europe/Moscow")! }
+            timeZone: { TimeZone(identifier: "Europe/Moscow")! },
+            uptime: uptime,
+            homeDirectory: home ?? FileManager.default.temporaryDirectory.appendingPathComponent("no-home-\(UUID().uuidString)")
         )
         tools.refinerDelay = .zero
         return tools
@@ -1186,6 +1202,217 @@ final class MCPMailToolsTests: XCTestCase {
         XCTAssertTrue(proposal.hasNewRecipients)
         XCTAssertEqual(proposal.forwardedAttachments, ["checklist.xlsx"])
         XCTAssertEqual(proposal.subject, "FW: Release 1.3")
+    }
+
+    // MARK: prepare_mail attachments
+
+    /// A home folder of the test's own: the real ~/Documents is never touched.
+    private func makeHome() throws -> URL {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("mcp-home-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("Reports"), withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        return home
+    }
+
+    private func write(_ text: String, _ relative: String, in home: URL) throws -> URL {
+        let url = home.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    /// The draft is made without the files; they go up only after Send, then the email is sent.
+    func testDiskFileIsShownAndUploadedOnlyAfterSend() async throws {
+        let home = try makeHome()
+        let file = try write("%PDF-1.7 quarterly", "Reports/q3.pdf", in: home)
+        let tools = makeTools(home: home)
+        let result = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "Q3", "body": "Attached.",
+            "attachments": [["path": .string(file.path)]],
+        ], client: nil))
+        XCTAssertEqual(result["sent"], true)
+        XCTAssertEqual(result["attachments"], ["q3.pdf"])
+
+        let proposal = try XCTUnwrap(confirmer.proposals.first)
+        XCTAssertEqual(proposal.attachments.map(\.file.name), ["q3.pdf"])
+        XCTAssertEqual(proposal.attachments.first?.origin, .disk(path: MCPAttachmentPathPolicy.realPath(file.path) ?? "", folder: "~/Reports"))
+        XCTAssertEqual(proposal.attachments.first?.warnings, [])
+        XCTAssertEqual(proposal.sendDelaySeconds, 5)
+
+        let calls = await provider.calls
+        let sent = await provider.sent
+        let uploaded = await provider.uploaded
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertTrue(sent.first?.attachments.isEmpty ?? false, "the draft is created without the files")
+        XCTAssertEqual(uploaded.values.first?.map(\.data), [Data("%PDF-1.7 quarterly".utf8)])
+        XCTAssertTrue(calls.contains { $0.hasPrefix("attachFiles:") })
+    }
+
+    func testDeclinedEmailUploadsNothing() async throws {
+        confirmer.outcome = .rejected
+        let home = try makeHome()
+        let file = try write("text", "Reports/notes.txt", in: home)
+        let tools = makeTools(home: home)
+        let result = await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "N", "body": "b", "attachments": [["path": .string(file.path)]],
+        ], client: nil)
+        XCTAssertRefusal(result, .userDeclined)
+        let uploaded = await provider.uploaded
+        XCTAssertTrue(uploaded.isEmpty)
+    }
+
+    func testPathsOutsideTheAllowedFoldersAreRefused() async throws {
+        let home = try makeHome()
+        _ = try write("key", ".ssh/id_ed25519", in: home)
+        _ = try write("db", "Library/Mail/x.emlx", in: home)
+        let cloud = try write("ok", "Library/CloudStorage/Drive/plan.txt", in: home)
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("Reports/link.txt"), withDestinationURL: home.appendingPathComponent(".ssh/id_ed25519"))
+        let tools = makeTools(home: home)
+        let refused: [(String, MCPErrorCode)] = [
+            (home.appendingPathComponent(".ssh/id_ed25519").path, .attachmentRefused),
+            (home.appendingPathComponent("Reports/link.txt").path, .attachmentRefused),
+            (home.appendingPathComponent("library/mail/x.emlx").path, .attachmentRefused),
+            ("/etc/hosts", .attachmentRefused),
+            ("Reports/q3.pdf", .attachmentRefused),
+            (home.appendingPathComponent("Reports").path, .attachmentRefused),
+            (home.appendingPathComponent("Reports/missing.pdf").path, .notFound),
+        ]
+        for (path, code) in refused {
+            let result = await tools.call(name: "prepare_mail", arguments: [
+                "kind": "new", "to": ["g.miller@example.com"], "subject": "S", "body": .string(path), "attachments": [["path": .string(path)]],
+            ], client: nil)
+            XCTAssertRefusal(result, code, path)
+        }
+        XCTAssertTrue(confirmer.proposals.isEmpty, "no panel for a refused file")
+        XCTAssertEqual(try MCPAttachmentPathPolicy.resolve(cloud.path, home: home).lastPathComponent, "plan.txt")
+        XCTAssertEqual(try MCPAttachmentPathPolicy.resolve("~/Reports/../Library/CloudStorage/Drive/plan.txt", home: home).lastPathComponent, "plan.txt")
+        let icloud = try write("ok", "Library/Mobile Documents/com~apple~CloudDocs/Plan.pdf", in: home)
+        XCTAssertEqual(try MCPAttachmentPathPolicy.resolve(icloud.path, home: home).lastPathComponent, "Plan.pdf")
+        _ = try write("app data", "Library/Mobile Documents/iCloud~com~example~app/state.db", in: home)
+        XCTAssertThrowsError(try MCPAttachmentPathPolicy.resolve(home.appendingPathComponent("Library/Mobile Documents/iCloud~com~example~app/state.db").path, home: home))
+    }
+
+    /// A folder macOS will not let the app into is a privacy refusal, not a missing file.
+    func testUnreadableFolderIsReportedAsPermissionNotMissing() async throws {
+        let home = try makeHome()
+        _ = try write("secret", "Locked/q3.pdf", in: home)
+        let locked = home.appendingPathComponent("Locked")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
+        let result = await makeTools(home: home).call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "S", "body": "b",
+            "attachments": [["path": .string(locked.appendingPathComponent("q3.pdf").path)]],
+        ], client: nil)
+        XCTAssertRefusal(result, .attachmentRefused)
+        XCTAssertTrue(result.errorMessage?.contains("Privacy") ?? false, result.errorMessage ?? "")
+    }
+
+    /// A call refused by a limit downloads and reads nothing.
+    func testRefusedCallFetchesNoAttachment() async throws {
+        await provider.setAttachment("A1", Data("PK\u{03}\u{04}sheet".utf8))
+        let tools = makeTools()
+        let list = try object(await tools.call(name: "list_mail", arguments: [:], client: nil))
+        let threadID = try XCTUnwrap(list["threads"]?.arrayValue?.first?["thread_id"]?.stringValue)
+        let thread = try object(await tools.call(name: "get_mail_thread", arguments: ["thread_id": .string(threadID)], client: nil))
+        let attachmentID = try XCTUnwrap(thread["messages"]?.arrayValue?.first?["attachments"]?.arrayValue?.first?["attachment_id"]?.stringValue)
+        confirmer.outcome = .rejected
+        _ = await tools.call(name: "prepare_mail", arguments: ["kind": "new", "to": ["g.miller@example.com"], "subject": "A", "body": "One"], client: nil)
+        let paused = await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "B", "body": "Two", "attachments": [["attachment_id": .string(attachmentID)]],
+        ], client: nil)
+        XCTAssertRefusal(paused, .userDeclined)
+        let calls = await provider.calls
+        XCTAssertFalse(calls.contains("attachment:A1"), "no download during the pause after a decline")
+    }
+
+    func testDiskFilesNeedTheirOwnSwitch() async throws {
+        let home = try makeHome()
+        let file = try write("text", "Reports/notes.txt", in: home)
+        let tools = makeTools(attachFiles: false, home: home)
+        let result = await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "N", "body": "b", "attachments": [["path": .string(file.path)]],
+        ], client: nil)
+        XCTAssertRefusal(result, .settingDisabled)
+        XCTAssertEqual(result.json["structuredContent"]?["setting_id"]?.stringValue, MCPSettingID.attachFiles.rawValue)
+    }
+
+    /// An email's attachment goes by its `attachment_id`, with where it came from; an attached
+    /// message cannot be attached.
+    func testMailboxAttachmentByIDCarriesItsOrigin() async throws {
+        confirmer.outcome = .rejected
+        await provider.setAttachment("A1", Data("PK\u{03}\u{04}sheet".utf8))
+        let tools = makeTools()
+        let list = try object(await tools.call(name: "list_mail", arguments: [:], client: nil))
+        let threadID = try XCTUnwrap(list["threads"]?.arrayValue?.first?["thread_id"]?.stringValue)
+        let thread = try object(await tools.call(name: "get_mail_thread", arguments: ["thread_id": .string(threadID)], client: nil))
+        let attachmentID = try XCTUnwrap(thread["messages"]?.arrayValue?.first?["attachments"]?.arrayValue?.first?["attachment_id"]?.stringValue)
+        _ = await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["t.wright@partner.example"], "subject": "Checklist", "body": "Here.",
+            "attachments": [["attachment_id": .string(attachmentID)]],
+        ], client: nil)
+        let proposal = try XCTUnwrap(confirmer.proposals.first)
+        XCTAssertEqual(proposal.attachments.first?.file.name, "checklist.xlsx")
+        XCTAssertEqual(proposal.attachments.first?.origin, .mail(subject: "Release 1.3", from: "Grace Miller"))
+        XCTAssertEqual(proposal.sendDelaySeconds, 3)
+        XCTAssertTrue(proposal.hasExternalRecipients)
+
+        let withoutDownloads = await makeTools(attachments: false).call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "C", "body": "x", "attachments": [["attachment_id": .string(attachmentID)]],
+        ], client: nil)
+        XCTAssertRefusal(withoutDownloads, .settingDisabled)
+    }
+
+    func testAttachmentArgumentShapes() async throws {
+        let tools = makeTools()
+        for attachments: JSONValue in ["x", [["path": "/a", "attachment_id": "b"]], [[:]], .array(Array(repeating: ["path": "/a"], count: 11))] {
+            let result = await tools.call(name: "prepare_mail", arguments: [
+                "kind": "new", "to": ["g.miller@example.com"], "subject": "S", "body": "b", "attachments": attachments,
+            ], client: nil)
+            XCTAssertRefusal(result, .invalidArgument)
+        }
+    }
+
+    /// An upload that fails sends nothing and deletes the draft; the same email may be tried again.
+    func testFailedUploadDeletesTheDraft() async throws {
+        let home = try makeHome()
+        let file = try write("text", "Reports/notes.txt", in: home)
+        await provider.setAttachFailure(.messageTooLarge)
+        let tools = makeTools(home: home)
+        let arguments: [String: JSONValue] = [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "N", "body": "b", "attachments": [["path": .string(file.path)]],
+        ]
+        let result = await tools.call(name: "prepare_mail", arguments: arguments, client: nil)
+        XCTAssertRefusal(result, .tooLarge)
+        let sent = await provider.sent
+        let deleted = await provider.deletedDrafts
+        XCTAssertTrue(sent.filter(\.send).isEmpty)
+        XCTAssertEqual(deleted.count, 1)
+    }
+
+    /// Exchange that answered slowly leaves no time for the panel: nothing is shown or sent.
+    func testSlowPreparationLeavesNoPanel() async throws {
+        var now: TimeInterval = 1_000
+        let tools = makeTools(uptime: { defer { now += 40 }; return now })
+        let result = await tools.call(name: "prepare_mail", arguments: ["kind": "new", "to": ["g.miller@example.com"], "subject": "S", "body": "b"], client: nil)
+        XCTAssertRefusal(result, .exchangeError)
+        XCTAssertTrue(confirmer.proposals.isEmpty)
+        try await Task.sleep(for: .milliseconds(100))
+        let deleted = await provider.deletedDrafts
+        XCTAssertEqual(deleted.count, 1)
+    }
+
+    func testHandOffCarriesTheFiles() async throws {
+        confirmer.outcome = .handedOff
+        let home = try makeHome()
+        let file = try write("text", "Reports/notes.txt", in: home)
+        let tools = makeTools(home: home)
+        _ = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "N", "body": "b", "attachments": [["path": .string(file.path)]],
+        ], client: nil))
+        let files = try XCTUnwrap(handedOff.first?.attachmentFiles)
+        XCTAssertEqual(files.map(\.lastPathComponent), ["notes.txt"])
+        XCTAssertEqual(try Data(contentsOf: files[0]), Data("text".utf8))
+        files.forEach { try? FileManager.default.removeItem(at: $0.deletingLastPathComponent()) }
     }
 
     func testHandOffOpensComposeAndSendsNothing() async throws {

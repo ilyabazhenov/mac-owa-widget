@@ -61,11 +61,18 @@ protocol MailProvider: Actor {
     func mailSendDraft(_ ref: MailItemRef) async throws
     /// Deletes a review draft the user did not send.
     func mailDeleteDraft(_ ref: MailItemRef) async throws
+    /// Attaches files to a saved draft, one by one, never repeated after a lost answer. Returns
+    /// the draft with its latest change key.
+    func mailAttachFiles(_ files: [MailOutgoingFile], to draft: MailItemRef) async throws -> MailItemRef
 }
 
 /// One request per conversation and all-or-nothing updates: what a provider without batched
 /// requests (and the test fakes) does. The Exchange provider batches both.
 extension MailProvider {
+    func mailAttachFiles(_ files: [MailOutgoingFile], to draft: MailItemRef) async throws -> MailItemRef {
+        throw MailError.notSupported
+    }
+
     func mailAttachmentFile(id: String, to destination: URL) async throws {
         try await mailAttachment(id: id, maxBytes: .max).write(to: destination, options: .atomic)
     }

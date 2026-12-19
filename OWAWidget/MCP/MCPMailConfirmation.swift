@@ -25,12 +25,18 @@ struct MCPMailProposal: Equatable, Sendable {
     let original: Original?
     /// Names of the attachments a forward carries along.
     let forwardedAttachments: [String]
+    /// Files the assistant attaches: these bytes are uploaded after Send.
+    var attachments: [MCPOutgoingAttachment] = []
     let client: String
     let externalCheckAvailable: Bool
     /// The app's compose window is available (mail turned on), so the email can be handed to it.
     var canOpenDraft = true
 
     var recipients: [Recipient] { to + cc }
+    var hasDiskFiles: Bool { attachments.contains(where: \.isFromDisk) }
+    var attachmentBytes: Int { attachments.reduce(0) { $0 + $1.file.data.count } }
+    /// Seconds before Send works: longer when a file from the Mac goes along.
+    var sendDelaySeconds: Int { hasDiskFiles ? 5 : 3 }
     var hasExternalRecipients: Bool { recipients.contains(where: \.isExternal) }
     var hasNewRecipients: Bool { kind != .new && recipients.contains(where: \.isNew) }
     var hasHiddenCharacters: Bool { [subject, body].contains(where: MCPMeetingTextPolicy.containsHiddenCharacters) }
@@ -48,7 +54,8 @@ protocol MCPMailConfirmationPresenting: AnyObject {
         deadline: Date,
         onConfirm: @escaping () -> Void,
         onReject: @escaping () -> Void,
-        onEdit: @escaping () -> Void
+        onEdit: @escaping () -> Void,
+        onPreview: @escaping () -> Void
     )
     func close()
 }
@@ -59,6 +66,9 @@ protocol MCPMailConfirmationPresenting: AnyObject {
 final class MCPMailConfirmationController: MCPMailConfirming {
     private let presenter: MCPMailConfirmationPresenting
     private let waiter = MCPConfirmationWaiter(logName: "prepare_mail")
+    /// The user opened one of the files: running out of time then hands the email to the
+    /// compose window rather than dropping it, since the user was plainly working on it.
+    private var previewed = false
 
     init(presenter: MCPMailConfirmationPresenting? = nil) {
         self.presenter = presenter ?? MCPMailConfirmationPanel()
@@ -66,15 +76,20 @@ final class MCPMailConfirmationController: MCPMailConfirming {
 
     func confirm(_ proposal: MCPMailProposal, timeout: TimeInterval) async -> MCPConfirmationOutcome {
         let presenter = presenter
+        previewed = false
         return await waiter.wait(
             timeout: timeout,
+            timeoutOutcome: { [weak self] in
+                (self?.previewed == true && proposal.canOpenDraft) ? .handedOff : .timedOut
+            },
             show: { deadline, answer in
                 presenter.show(
                     proposal,
                     deadline: deadline,
                     onConfirm: { answer(.confirmed) },
                     onReject: { answer(.rejected) },
-                    onEdit: { answer(.handedOff) }
+                    onEdit: { answer(.handedOff) },
+                    onPreview: { [weak self] in self?.previewed = true }
                 )
             },
             close: { presenter.close() }
@@ -91,10 +106,12 @@ final class MCPMailConfirmationPanel: MCPMailConfirmationPresenting {
         deadline: Date,
         onConfirm: @escaping () -> Void,
         onReject: @escaping () -> Void,
-        onEdit: @escaping () -> Void
+        onEdit: @escaping () -> Void,
+        onPreview: @escaping () -> Void
     ) {
         close()
         let localization = LocalizationService()
+        let preview = previewWindow
         let view = MCPMailConfirmationView(
             proposal: proposal,
             shownAt: Date(),
@@ -102,7 +119,11 @@ final class MCPMailConfirmationPanel: MCPMailConfirmationPresenting {
             localization: localization,
             onConfirm: onConfirm,
             onReject: onReject,
-            onEdit: onEdit
+            onEdit: onEdit,
+            onPreview: { [weak self] attachment in
+                onPreview()
+                preview.show(attachment, above: self?.panel)
+            }
         )
         .environment(\.locale, localization.locale)
         // Hidden from screen sharing: the panel shows the whole letter.
@@ -112,9 +133,12 @@ final class MCPMailConfirmationPanel: MCPMailConfirmationPresenting {
     }
 
     func close() {
+        previewWindow.close()
         panel?.close()
         panel = nil
     }
+
+    private let previewWindow = MCPAttachmentPreviewWindow()
 }
 
 /// The letter in full, who gets it, and Send / Cancel / Open as Draft. Nothing reaches Exchange
@@ -130,6 +154,7 @@ struct MCPMailConfirmationView: View {
     let onConfirm: () -> Void
     let onReject: () -> Void
     let onEdit: () -> Void
+    var onPreview: (MCPOutgoingAttachment) -> Void = { _ in }
 
     @State private var armed = false
     @State private var bodyHeight: CGFloat = 0
@@ -143,6 +168,7 @@ struct MCPMailConfirmationView: View {
     @State private var sendCountdown = Self.sendDelaySeconds
 
     static let sendDelaySeconds = 3
+    private var sendDelay: Int { proposal.sendDelaySeconds }
 
     /// "Send · 3" while counting down, "Send" once it can be pressed.
     static func sendLabel(remaining: Int, localization: LocalizationService) -> String {
@@ -200,6 +226,9 @@ struct MCPMailConfirmationView: View {
                     .font(.app(.caption))
                     .foregroundStyle(.secondary)
                 }
+                if !proposal.attachments.isEmpty {
+                    MCPMailAttachmentsBlock(proposal: proposal, localization: localization, onPreview: onPreview)
+                }
                 if !proposal.forwardedAttachments.isEmpty {
                     note(localization.tr("mcp.mail.confirm.attachments", proposal.forwardedAttachments.count, proposal.forwardedAttachments.joined(separator: ", ")),
                          icon: "paperclip", color: .orange)
@@ -234,13 +263,14 @@ struct MCPMailConfirmationView: View {
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
         .task(id: shownAt) {
             armed = false
-            sendCountdown = Self.sendDelaySeconds
+            let delay = sendDelay
+            sendCountdown = delay
             let start = ContinuousClock.now
             try? await Task.sleep(for: MCPClientApprovalView.armingDelay)
             guard !Task.isCancelled else { return }
             armed = true
-            for remaining in stride(from: Self.sendDelaySeconds - 1, through: 0, by: -1) {
-                try? await Task.sleep(until: start + .seconds(Self.sendDelaySeconds - remaining), clock: .continuous)
+            for remaining in stride(from: delay - 1, through: 0, by: -1) {
+                try? await Task.sleep(until: start + .seconds(delay - remaining), clock: .continuous)
                 guard !Task.isCancelled else { return }
                 sendCountdown = remaining
             }
@@ -345,7 +375,7 @@ struct MCPMailConfirmationView: View {
             Button(action: onConfirm) {
                 // The widest label sizes the button, so the countdown does not make it jump.
                 ZStack {
-                    Text(Self.sendLabel(remaining: Self.sendDelaySeconds, localization: localization)).hidden()
+                    Text(Self.sendLabel(remaining: sendDelay, localization: localization)).hidden()
                     Text(Self.sendLabel(remaining: sendCountdown, localization: localization))
                 }
                 .monospacedDigit()

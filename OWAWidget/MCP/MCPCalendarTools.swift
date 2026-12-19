@@ -688,7 +688,7 @@ final class MCPCalendarTools {
                 let visible = attachments.filter { !$0.isInline }
                 result["has_attachments"] = visible.isEmpty ? nil : true
                 if !visible.isEmpty, let attachmentNaming {
-                    result["attachments"] = attachmentNaming.meetingAttachmentsJSON(visible, accountID: event.accountID)
+                    result["attachments"] = attachmentNaming.meetingAttachmentsJSON(visible, accountID: event.accountID, title: event.title)
                 }
             }
             result["details_source"] = .string(source)
@@ -1081,12 +1081,9 @@ final class MCPCalendarTools {
         let attendee = { (email: String) in
             MCPMeetingProposal.Attendee(email: email, name: self.knownName(email), isExternal: Self.isExternal(email, ownDomain: ownDomain))
         }
-        let conflicts = calendarService.events
-            .filter {
-                $0.accountID == account.id && !$0.isAllDay && !$0.isEffectivelyCancelled
-                    && $0.responseType != .declined && $0.startDate < end && $0.endDate > start
-            }
-            .sorted { $0.startDate < $1.startDate }
+        // Every calendar the app shows, not only the account the meeting goes to: the user is just
+        // as busy in a meeting of their other mailbox or of a calendar macOS syncs.
+        let conflicts = MeetingConflicts.conflicts(with: DateInterval(start: start, end: end), excluding: nil, in: calendarService.events)
         let proposal = MCPMeetingProposal(
             title: title,
             start: start,
@@ -2040,7 +2037,40 @@ final class MCPCalendarTools {
         fields["type"] = .string(change.kind.rawValue)
         fields["at"] = .string(coder.string(entry.date))
         if change.kind == .updated { fields["changed"] = .array(change.fields.map(JSONValue.string)) }
+        if let conflicts = changeConflicts(change, coder: coder) { fields["conflicts"] = conflicts }
         return .object(fields)
+    }
+
+    /// At most this many `conflicts` per change: 200 changes must not turn into a huge answer.
+    nonisolated static let changeConflictLimit = 5
+
+    /// What else is on at the time of an invitation or a moved meeting of someone else's, as the
+    /// invitation panel shows it: worked out from the calendar as it is now, not as it was when
+    /// the change was logged (the user may have declined the other meeting since). Only inside
+    /// `coverage`, where the calendar knows every meeting.
+    private func changeConflicts(_ change: MCPCalendarChange, coder: MCPDateCoder) -> JSONValue? {
+        let logged = change.event
+        guard !logged.isOrganizer else { return nil }
+        switch change.kind {
+        case .created: guard logged.responseType == .notResponded else { return nil }
+        case .updated: guard change.fields.contains("time") else { return nil }
+        case .removed: return nil
+        }
+        let events = calendarService.events
+        let event = events.first { $0.id == logged.id } ?? logged
+        guard !event.isAllDay, !event.isEffectivelyCancelled, event.endDate > event.startDate,
+              let coverage = knownCoverage, coverage.start <= event.startDate, event.endDate <= coverage.end
+        else { return nil }
+        let others = MeetingConflicts.conflicts(with: DateInterval(start: event.startDate, end: event.endDate), excluding: event, in: events)
+        return .array(others.prefix(Self.changeConflictLimit).map { other in
+            .object([
+                "event_id": .string(MCPEventID.short(other.id)),
+                "title": .string(other.title),
+                "start": .string(coder.string(other.startDate)),
+                "end": .string(coder.string(other.endDate)),
+                "my_response": .string(Self.responseName(other.responseType)),
+            ])
+        })
     }
 
     private func eventFields(_ event: CalendarEvent, _ context: CallContext) -> [String: JSONValue] {

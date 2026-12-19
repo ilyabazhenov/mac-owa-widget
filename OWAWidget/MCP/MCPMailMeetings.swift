@@ -25,7 +25,7 @@ protocol MCPMeetingMail: AnyObject {
 /// Names a meeting's attachments in an answer and remembers them for `get_mail_attachment`.
 @MainActor
 protocol MCPAttachmentNaming: AnyObject {
-    func meetingAttachmentsJSON(_ attachments: [MailAttachmentInfo], accountID: UUID) -> JSONValue
+    func meetingAttachmentsJSON(_ attachments: [MailAttachmentInfo], accountID: UUID, title: String) -> JSONValue
 }
 
 /// Links meeting messages in mail to the calendar.
@@ -51,18 +51,10 @@ enum MCPMailMeetings {
         }
     }
 
-    /// The user's other meetings sharing time with `interval` (half-open intervals): not the
-    /// meeting itself (nor its copy in another calendar), not cancelled, declined or all-day ones.
+    /// The user's other meetings sharing time with `interval`: `MeetingConflicts`, the rule the
+    /// invitation panel uses too.
     static func conflicts(with interval: DateInterval, excluding event: CalendarEvent?, in events: [CalendarEvent]) -> [CalendarEvent] {
-        var seen = Set<String>()
-        return events
-            .filter { other in
-                guard other.id != event?.id, !other.isAllDay, !other.isEffectivelyCancelled, other.responseType != .declined else { return false }
-                if let uid = event?.icalUID, other.icalUID == uid { return false }
-                return other.startDate < interval.end && interval.start < other.endDate
-            }
-            .filter { seen.insert($0.id).inserted }
-            .sorted { ($0.startDate, $0.endDate, $0.title) < ($1.startDate, $1.endDate, $1.title) }
+        MeetingConflicts.conflicts(with: interval, excluding: event, in: events)
     }
 
     /// The kind every message of the conversation has, when they are all meeting messages of one

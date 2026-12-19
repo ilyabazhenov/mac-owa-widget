@@ -125,6 +125,32 @@ enum MailAttachmentFiles {
         return base.appendingPathComponent("owawidget-meeting-preview", isDirectory: true)
     }
 
+    /// Copies of the files an assistant wants to send, shown from prepare_mail's panel: exactly
+    /// the bytes that would be uploaded.
+    static var assistantPreviewDirectory: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("owawidget-assistant-preview", isDirectory: true)
+    }
+
+    /// An assistant's files handed to the compose window: read from here as it opens.
+    static var handoffDirectory: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("owawidget-mail-handoff", isDirectory: true)
+    }
+
+    /// Writes `data` as `name` into a private folder of its own under `directory`, sealed
+    /// read-only: what Quick Look shows, or what the compose window picks up.
+    static func writeCopy(_ data: Data, name: String, under directory: URL) throws -> URL {
+        try prepare(directory)
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try prepare(folder)
+        let safe = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        let file = folder.appendingPathComponent(safe.isEmpty ? "file" : safe)
+        try data.write(to: file, options: .atomic)
+        sealPreview(file)
+        return file
+    }
+
     /// How long a copy may outlive its preview. Not deleted as the preview closes: "Open with…"
     /// closes it too, and the other app then reads this very file.
     static let previewLifetime: TimeInterval = 3600
@@ -136,7 +162,8 @@ enum MailAttachmentFiles {
     /// Removes copies older than `lifetime`: those of the calendar, and those the inbox panel
     /// left without the mail window ever opening (and closing).
     static func clearStalePreviews(
-        in directories: [URL] = [previewDirectory, meetingPreviewDirectory], lifetime: TimeInterval = previewLifetime, now: Date = Date()
+        in directories: [URL] = [previewDirectory, meetingPreviewDirectory, assistantPreviewDirectory, handoffDirectory],
+        lifetime: TimeInterval = previewLifetime, now: Date = Date()
     ) {
         let files = FileManager.default
         for directory in directories {
@@ -531,6 +558,12 @@ final class MailWindowModel: ObservableObject {
     /// Shows a failure in the banner. A cancelled request is the user moving on, not a failure.
     func show(_ error: Error) {
         guard !MailCancellation.isCancellation(error) else { return }
+        // An invitation answered after its meeting was cancelled: said in the user's language.
+        if case CalendarProviderError.meetingCancelled = error,
+           let text = service.localization?.tr("meeting.rsvp.error.cancelled") {
+            actionError = text
+            return
+        }
         actionError = error.localizedDescription
     }
 

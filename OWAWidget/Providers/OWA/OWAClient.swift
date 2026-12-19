@@ -1326,6 +1326,14 @@ actor OWAClient {
         return "null"
     }
 
+    /// Puts `raw` where `OWAMailPayloads.attachmentContentMarker` stands in `body`.
+    static func insertingRawContent(_ raw: Data?, into body: Data) -> Data {
+        guard let raw, let range = body.range(of: Data(OWAMailPayloads.attachmentContentMarker.utf8)) else { return body }
+        var result = body
+        result.replaceSubrange(range, with: raw)
+        return result
+    }
+
     private static func escapeJSONString(_ s: String) -> String {
         var out = "\""
         for scalar in s.unicodeScalars {

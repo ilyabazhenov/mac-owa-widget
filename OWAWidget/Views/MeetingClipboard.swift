@@ -66,9 +66,40 @@ private struct MeetingCopyMenuItems: View {
 extension View {
     /// Localization is passed in rather than read from the environment: menu content is hosted
     /// outside the view hierarchy, and a missing environment object there is a crash, not a fallback.
-    func meetingCopyContextMenu(_ event: CalendarEvent, localization: LocalizationService) -> some View {
+    ///
+    /// With `service`, a cancelled meeting also gets "Delete from calendar", and "Delete all
+    /// cancelled (N)…" appears when there are two or more.
+    func meetingCopyContextMenu(_ event: CalendarEvent, localization: LocalizationService, service: CalendarService? = nil) -> some View {
         contextMenu {
             MeetingCopyMenuItems(event: event, localization: localization)
+            if let service {
+                CancelledMeetingMenuItems(event: event, localization: localization, service: service)
+            }
+        }
+    }
+}
+
+/// Deleting cancelled meetings from a meeting's menu.
+struct CancelledMeetingMenuItems: View {
+    let event: CalendarEvent
+    let localization: LocalizationService
+    let service: CalendarService
+
+    var body: some View {
+        let canDelete = service.canDeleteCancelled(event)
+        let all = service.deletableCancelledEvents.count
+        if canDelete || all >= 2 {
+            Divider()
+        }
+        if canDelete {
+            Button(localization.tr("meeting.cancelled.delete")) {
+                Task { @MainActor in await CancelledBulkDeletion.deleteOne(event, service: service, localization: localization) }
+            }
+        }
+        if all >= 2 {
+            Button(localization.tr("meeting.cancelled.delete.all", all)) {
+                CancelledBulkDeletion.confirmAndDelete(service: service, localization: localization)
+            }
         }
     }
 }

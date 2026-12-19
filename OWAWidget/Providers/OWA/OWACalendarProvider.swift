@@ -80,13 +80,21 @@ actor OWACalendarProvider: CalendarProvider {
 
     func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction) async throws {
         guard let changeKey = event.changeKey else { throw OWAError.invalidResponse }
-        try await client.respondToMeeting(itemId: event.id, changeKey: changeKey, action: action)
+        do {
+            try await client.respondToMeeting(itemId: event.id, changeKey: changeKey, action: action)
+        } catch OWAError.ewsError(let code) where OWARespondToMeetingPayload.isCancelledMeetingCode(code) {
+            throw CalendarProviderError.meetingCancelled
+        }
     }
 
     func respondToCalendarEvent(_ event: CalendarEvent, action: MeetingResponseAction, series: Bool, notes: String, sendResponse: Bool) async throws {
-        try await client.respondToCalendarEvent(
-            itemID: event.id, changeKey: event.changeKey, series: series, action: action, notes: notes, sendResponse: sendResponse
-        )
+        do {
+            try await client.respondToCalendarEvent(
+                itemID: event.id, changeKey: event.changeKey, series: series, action: action, notes: notes, sendResponse: sendResponse
+            )
+        } catch OWAError.ewsError(let code) where OWARespondToMeetingPayload.isCancelledMeetingCode(code) {
+            throw CalendarProviderError.meetingCancelled
+        }
     }
 
     func fetchDetails(for event: CalendarEvent) async throws -> CalendarEventDetails {
@@ -148,6 +156,21 @@ actor OWACalendarProvider: CalendarProvider {
             log.error("removeMeeting failed: \(error, privacy: .private)")
             throw error
         }
+    }
+
+    func deleteCancelledSeries(of occurrence: CalendarEvent) async throws -> Bool {
+        guard occurrence.seriesID != nil else { return false }
+        // A master Exchange will not give is not cancelled: the loaded occurrences are then
+        // deleted one by one. A failed sign-in or connection still stops here.
+        let cancelled: Bool
+        do {
+            cancelled = try await client.isSeriesCancelled(occurrenceID: occurrence.id)
+        } catch OWAError.ewsError {
+            cancelled = false
+        }
+        guard cancelled else { return false }
+        try await client.deleteSeries(occurrenceID: occurrence.id)
+        return true
     }
 
     // MARK: - Mapping
@@ -400,4 +423,7 @@ extension OWACalendarProvider: MailProvider {
     func mailDraftForReview(_ ref: MailItemRef) async throws -> MailMessage { try await client.mailDraftForReview(ref) }
     func mailSendDraft(_ ref: MailItemRef) async throws { try await client.mailSendDraft(ref) }
     func mailDeleteDraft(_ ref: MailItemRef) async throws { try await client.mailDeleteDraft(ref) }
+    func mailAttachFiles(_ files: [MailOutgoingFile], to draft: MailItemRef) async throws -> MailItemRef {
+        try await client.attachFiles(files, to: draft)
+    }
 }

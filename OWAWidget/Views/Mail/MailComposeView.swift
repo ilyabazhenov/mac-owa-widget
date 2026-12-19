@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The compose window's state: recipients, text, and a send that waits a few seconds so it can
 /// still be undone.
@@ -25,6 +26,12 @@ final class MailComposeModel: ObservableObject {
     @Published var body: RichText
     /// Pictures pasted into `body`, in the order of its U+FFFC marks.
     @Published var bodyImages: [MailInlineImage] = []
+    /// Files attached, in order.
+    @Published private(set) var attachments: [MailComposeAttachment] = []
+    /// A forward's original attachments the user took off.
+    @Published private(set) var removedOriginalIDs: Set<String> = []
+    /// Files picked or dropped that could not be read, by name.
+    @Published private(set) var unreadableFiles: [String] = []
     @Published private(set) var phase: Phase = .editing
     @Published private(set) var suggestions: [ResolvedAttendee] = []
     @Published var suggestionField: Field?
@@ -54,6 +61,7 @@ final class MailComposeModel: ObservableObject {
         subject = request.subject
         body = RichText(plain: request.body)
         defaultSubject = request.subject
+        if !request.attachmentFiles.isEmpty { addFiles(request.attachmentFiles) }
         if let original = request.original {
             for person in [original.from].compactMap({ $0 }) + original.to + original.cc + original.bcc {
                 guard let email = person.email, !person.name.contains("@") else { continue }
@@ -87,8 +95,29 @@ final class MailComposeModel: ObservableObject {
     /// Exchange would refuse the message: said so, and nothing goes until a picture is removed.
     var imagesTooLarge: Bool { imagesBytes > MailInlineImage.maxTotalBytes }
 
+    /// A forward's original files, which Exchange copies onto the draft.
+    var originalAttachments: [MailAttachmentInfo] {
+        guard request.kind == .forward else { return [] }
+        return request.original?.visibleAttachments ?? []
+    }
+
+    /// Everything that counts against `MailOutgoing.maxAttachmentBytes`: files, pictures and
+    /// the forward's original files that stay.
+    var attachmentBytes: Int {
+        imagesBytes + attachments.reduce(0) { $0 + $1.file.data.count }
+            + originalAttachments.filter { !removedOriginalIDs.contains($0.id) }.reduce(0) { $0 + $1.size }
+    }
+
+    var attachmentCount: Int {
+        attachments.count + originalAttachments.filter { !removedOriginalIDs.contains($0.id) }.count
+    }
+
+    var attachmentsTooLarge: Bool { attachmentBytes > MailOutgoing.maxAttachmentBytes }
+
+    var showsAttachmentStrip: Bool { !attachments.isEmpty || !originalAttachments.isEmpty || !unreadableFiles.isEmpty }
+
     var canSend: Bool {
-        !isLocked && invalidRecipients.isEmpty && !to.isEmpty && !imagesTooLarge
+        !isLocked && invalidRecipients.isEmpty && !to.isEmpty && !imagesTooLarge && !attachmentsTooLarge
             && toInput.trimmingCharacters(in: .whitespaces).isEmpty && ccInput.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
@@ -236,6 +265,36 @@ final class MailComposeModel: ObservableObject {
         }
     }
 
+    // MARK: - Attachments
+
+    func addFiles(_ urls: [URL]) {
+        guard !isLocked, !urls.isEmpty else { return }
+        Task {
+            let outcome = await MailComposeFileReader.read(urls)
+            attachments += outcome.attachments
+            unreadableFiles = outcome.failed
+        }
+    }
+
+    func attachForTests(_ files: [MailComposeAttachment]) {
+        attachments += files
+    }
+
+    func removeAttachment(_ id: UUID) {
+        guard !isLocked else { return }
+        attachments.removeAll { $0.id == id }
+    }
+
+    func removeOriginal(_ id: String) {
+        guard !isLocked else { return }
+        removedOriginalIDs.insert(id)
+    }
+
+    func restoreOriginal(_ id: String) {
+        guard !isLocked else { return }
+        removedOriginalIDs.remove(id)
+    }
+
     // MARK: - Sending
 
     func outgoing(send: Bool) -> MailOutgoing {
@@ -251,7 +310,9 @@ final class MailComposeModel: ObservableObject {
             subject: keepServerSubject ? "" : trimmedSubject,
             body: body,
             send: send,
-            inlineImages: bodyImages
+            inlineImages: bodyImages,
+            attachments: attachments.map(\.file),
+            removedOriginalAttachments: originalAttachments.filter { removedOriginalIDs.contains($0.id) }
         )
     }
 
@@ -282,7 +343,7 @@ final class MailComposeModel: ObservableObject {
     func saveDraft() {
         commit(.to)
         commit(.cc)
-        guard invalidRecipients.isEmpty, !imagesTooLarge else { return }
+        guard invalidRecipients.isEmpty, !imagesTooLarge, !attachmentsTooLarge else { return }
         let outgoing = outgoing(send: false)
         phase = .sending
         Task {
@@ -421,12 +482,21 @@ struct MailComposeView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             Divider()
-            RichTextToolbar(controller: editorController)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .opacity(model.isLocked ? 0.55 : 1)
-                .disabled(model.isLocked)
+            HStack(spacing: 8) {
+                RichTextToolbar(controller: editorController)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: pickFiles) {
+                    Label(localization.tr("mail.compose.attach"), systemImage: "paperclip")
+                        .font(.app(.footnote))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .help(localization.tr("mail.compose.attach.help"))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .opacity(model.isLocked ? 0.55 : 1)
+            .disabled(model.isLocked)
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 if model.service.ownDomain == nil, !model.allRecipients.isEmpty {
@@ -446,13 +516,17 @@ struct MailComposeView: View {
                         ByteCountFormatter.string(fromByteCount: Int64(MailInlineImage.maxTotalBytes), countStyle: .file)
                     ))
                 }
+                if model.showsAttachmentStrip {
+                    MailComposeAttachmentStrip(model: model)
+                        .onDrop(of: [.fileURL], isTargeted: nil, perform: dropFiles)
+                }
                 // Moving into the text closes a recipient dropdown, as moving to another field does.
                 RichTextEditor(text: $model.body, images: $model.bodyImages, controller: editorController, onFocus: {
                     model.dismissSuggestions()
                     expandedField = nil
                     // Or a click back into the same recipient field would change nothing.
                     focusedField = nil
-                })
+                }, onFiles: { model.addFiles($0) })
                     .frame(maxHeight: .infinity)
                 if let original = model.request.original, model.request.kind != .new {
                     VStack(alignment: .leading, spacing: 3) {
@@ -478,16 +552,12 @@ struct MailComposeView: View {
                         } else {
                             Text(original.preview).font(.app(.footnote)).lineLimit(3)
                         }
-                        if model.request.kind == .forward, !original.visibleAttachments.isEmpty {
-                            Label(localization.tr("mail.compose.forwardAttachments", original.visibleAttachments.map(\.name).joined(separator: ", ")), systemImage: "paperclip")
-                                .font(.app(.footnote))
-                        }
                     }
                     .foregroundStyle(.secondary)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.4)).frame(width: 2) }
                 }
-                Label(localization.tr("mail.compose.noAttachments"), systemImage: "info.circle")
+                Label(localization.tr(model.showsAttachmentStrip ? "mail.compose.attachments.hint" : "mail.compose.noAttachments"), systemImage: "info.circle")
                     .font(.app(.footnote))
                     .foregroundStyle(.secondary)
             }
@@ -657,6 +727,38 @@ struct MailComposeView: View {
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
     }
 
+    /// "Attach": several files at once, as a sheet of the compose window.
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.prompt = localization.tr("mail.compose.attach")
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window) { response in
+                guard response == .OK else { return }
+                model.addFiles(panel.urls)
+            }
+        } else if panel.runModal() == .OK {
+            model.addFiles(panel.urls)
+        }
+    }
+
+    /// A file dropped on the strip is an attachment, a picture too.
+    private func dropFiles(_ providers: [NSItemProvider]) -> Bool {
+        let group = DispatchGroup()
+        let collected = URLCollector()
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url { collected.append(url) }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { model.addFiles(collected.urls) }
+        return true
+    }
+
     private func warning(_ text: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
@@ -719,7 +821,8 @@ struct MailComposeView: View {
                     .buttonStyle(.borderedProminent)
             case .sending:
                 ProgressView().controlSize(.small)
-                Text(localization.tr("mail.compose.sending")).font(.app(.headline))
+                Text(localization.tr(model.attachments.isEmpty ? "mail.compose.sending" : "mail.compose.sending.attachments"))
+                    .font(.app(.headline))
                 Spacer()
             case .review(let prepared):
                 reviewFooter(prepared)
@@ -799,5 +902,23 @@ struct MailComposeKeyMonitor: NSViewRepresentable {
             super.viewDidMoveToWindow()
             if window == nil { setActive(false) }
         }
+    }
+}
+
+/// URLs gathered from drop providers, which answer on their own queues.
+private final class URLCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [URL] = []
+
+    func append(_ url: URL) {
+        lock.lock()
+        storage.append(url)
+        lock.unlock()
+    }
+
+    var urls: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
     }
 }

@@ -31,6 +31,14 @@
     <string>OWA Widget reads the calendars this Mac already syncs so it can show your next meeting and its join link.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>OWA Widget reads the calendars this Mac already syncs so it can show your next meeting and its join link.</string>
+    <!-- Files an AI assistant attaches to an email (prepare_mail `path`) or the user attaches in
+         the compose window: without these, macOS asks about the folder with no reason given. -->
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>OWA Widget reads a file from Documents when you or your AI assistant attach it to an email.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>OWA Widget reads a file from the Desktop when you or your AI assistant attach it to an email.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>OWA Widget reads a file from Downloads when you or your AI assistant attach it to an email.</string>
     <!-- Required for UNUserNotificationCenter -->
     <key>NSUserNotificationUsageDescription</key>
     <string>OWA Widget notifies you before meetings start so you can join with one click.</string>

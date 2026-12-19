@@ -396,6 +396,25 @@ final class CalendarService: ObservableObject {
         return MeetingInvitationPolicy.pendingGroups(in: events.filter { ids.contains($0.id) }, now: Date())
     }
 
+    /// Whether the last sync read every account: only then is a meeting missing from `events`
+    /// really absent, and "free" an honest answer.
+    var calendarIsComplete: Bool {
+        eventCoverage != nil && accountsNeedingPassword.isEmpty
+            && !syncStatus.isError && !syncStatus.isOfflineCached && !syncStatus.blocksSync
+    }
+
+    /// What else is on at the time of the given meetings (a folded series passes all its
+    /// occurrences): the line under an invitation in the panel and the popover.
+    func conflictSummary(for eventIDs: [String]) -> MeetingConflictSummary? {
+        let occurrences = eventIDs.compactMap { id in events.first { $0.id == id } }
+        return MeetingConflictSummary.make(
+            occurrences: occurrences,
+            events: events,
+            coverage: eventCoverage?.interval,
+            complete: calendarIsComplete
+        )
+    }
+
     /// Takes invitations off the badge without answering them.
     func dismissInvitations(eventIDs: [String]) {
         invitationTracker.dismiss(eventIDs: eventIDs)
@@ -468,6 +487,18 @@ final class CalendarService: ObservableObject {
             }
             invitationController.onHide = { [weak self] eventIDs in
                 self?.dismissInvitations(eventIDs: eventIDs)
+            }
+            invitationController.conflictSummary = { [weak self] eventIDs in
+                self?.conflictSummary(for: eventIDs)
+            }
+            invitationController.canDeleteCancelled = { [weak self] eventIDs in
+                guard let self else { return false }
+                return eventIDs.contains { id in self.events.first { $0.id == id }.map(self.canDeleteCancelled) ?? false }
+            }
+            invitationController.onDeleteCancelled = { [weak self] eventIDs in
+                guard let self else { return CancelledDeletionResult(requested: 0, deleted: 0, removedIDs: [], failure: nil) }
+                let targets = eventIDs.compactMap { id in self.events.first { $0.id == id } }
+                return await self.deleteCancelled(targets)
             }
         }
         if invitationAlertsEnabled {
@@ -1036,11 +1067,18 @@ final class CalendarService: ObservableObject {
     /// Cancels, declines or deletes one meeting in Exchange, then drops it from `events` at once
     /// so the popover does not keep showing it until the sync that follows.
     func removeMeeting(_ event: CalendarEvent, mode: MeetingRemovalMode, message: String = "") async throws {
+        try await sendRemoval(event, mode: mode, message: message)
+        log.info("removeMeeting succeeded mode=\(mode.rawValue, privacy: .public)")
+        forgetRemoved([event.id])
+        syncNow()
+    }
+
+    /// One removal request, behind the same gate as creating a meeting: a rejected password (AD
+    /// lockout risk) or an untrusted server certificate stops every request.
+    private func sendRemoval(_ event: CalendarEvent, mode: MeetingRemovalMode, message: String) async throws {
         guard let provider = providers.first(where: { $0.account.id == event.accountID }) else {
             throw CalendarProviderError.notSupported
         }
-        // Same gate as creating a meeting: a rejected password (AD lockout risk) or an untrusted
-        // server certificate stops every request.
         if syncStatus.blocksSync {
             throw OWAError.httpError(401, "Authentication or certificate trust required")
         }
@@ -1050,16 +1088,103 @@ final class CalendarService: ObservableObject {
             applyBlockingError(error, context: "removeMeeting")
             throw error
         }
-        log.info("removeMeeting succeeded mode=\(mode.rawValue, privacy: .public)")
-        events.removeAll { $0.id == event.id }
-        // Same as an answer from the detail card: a declined invitation leaves the panel and the
-        // ✉︎N count now, not after a sync that may fail.
+    }
+
+    /// Takes removed meetings off the screen now, not after a sync that may fail: the timeline,
+    /// the invitation panel and the ✉︎N count.
+    private func forgetRemoved(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        events.removeAll { ids.contains($0.id) }
         invitationAlerts.reconcile(with: events)
         if invitationAlertsEnabled {
             invitationTracker.refreshUnhandled(events: events, now: clock())
             unhandledInvitationIDs = invitationTracker.unhandledEventIDs
         }
-        syncNow()
+    }
+
+    // MARK: - Cancelled meetings
+
+    /// "Delete from calendar" applies: a cancelled meeting in an Exchange calendar that takes
+    /// changes. Past ones too. Nobody is told, and the meeting can be restored from "Deleted
+    /// Items". A meeting the user organizes counts only by Exchange's flag: they may have titled
+    /// it "Cancelled: …" themselves, and the attendees know nothing of a cancellation.
+    func canDeleteCancelled(_ event: CalendarEvent) -> Bool {
+        guard event.changeKey != nil, accountType(for: event.accountID) == .owa else { return false }
+        return event.isOrganizer || event.responseType == .organizer ? event.isCancelled : event.isEffectivelyCancelled
+    }
+
+    /// What "Delete all cancelled" removes: only meetings Exchange itself marks as cancelled, in
+    /// the loaded window. A folded series counts once.
+    var deletableCancelledEvents: [CalendarEvent] {
+        events.filter { $0.isCancelled && canDeleteCancelled($0) }.sorted { $0.startDate < $1.startDate }
+    }
+
+    /// Deletes cancelled meetings one after another, silently, with a single sync at the end.
+    ///
+    /// A series whose loaded occurrences are all cancelled goes as a whole through its master,
+    /// when the master says the series is cancelled: occurrence by occurrence would leave those
+    /// outside the window, and they would return a week later. Stops at a rejected password or
+    /// an untrusted certificate: repeating leads to an AD lockout.
+    @discardableResult
+    func deleteCancelled(_ targets: [CalendarEvent]) async -> CancelledDeletionResult {
+        var seen = Set<String>()
+        let queue = targets.filter { seen.insert($0.id).inserted && canDeleteCancelled($0) }
+        var removed = Set<String>()
+        var doneSeries = Set<String>()
+        var failure: Error?
+        for event in queue where !removed.contains(event.id) {
+            if let series = event.seriesID, doneSeries.contains("\(event.accountID)|\(series)") { continue }
+            do {
+                if let ids = try await deleteCancelledSeriesIfWhole(event) {
+                    removed.formUnion(ids)
+                    if let series = event.seriesID { doneSeries.insert("\(event.accountID)|\(series)") }
+                } else {
+                    try await sendRemoval(event, mode: .deleteSilently, message: "")
+                    removed.insert(event.id)
+                }
+            } catch {
+                failure = error
+                log.error("deleteCancelled failed: \(error.localizedDescription, privacy: .private)")
+                if Self.stopsRetries(error) || syncStatus.blocksSync { break }
+            }
+        }
+        let deletedCount = queue.filter { removed.contains($0.id) }.count
+        log.info("deleteCancelled deleted=\(deletedCount, privacy: .public)/\(queue.count, privacy: .public)")
+        forgetRemoved(removed)
+        if !removed.isEmpty { syncNow() }
+        return CancelledDeletionResult(
+            requested: queue.count,
+            deleted: deletedCount,
+            removedIDs: removed,
+            failure: failure.map(CancelledDeletionResult.Failure.init)
+        )
+    }
+
+    /// The ids taken off the calendar when the whole series went; `nil` when only this occurrence
+    /// should be deleted.
+    private func deleteCancelledSeriesIfWhole(_ event: CalendarEvent) async throws -> Set<String>? {
+        guard let series = event.seriesID,
+              let provider = providers.first(where: { $0.account.id == event.accountID })
+        else { return nil }
+        let loaded = events.filter { $0.accountID == event.accountID && $0.seriesID == series }
+        guard loaded.count > 1, loaded.allSatisfy(\.isCancelled) else { return nil }
+        if syncStatus.blocksSync {
+            throw OWAError.httpError(401, "Authentication or certificate trust required")
+        }
+        do {
+            guard try await provider.deleteCancelledSeries(of: event) else { return nil }
+        } catch {
+            applyBlockingError(error, context: "deleteCancelledSeries")
+            throw error
+        }
+        return Set(loaded.map(\.id))
+    }
+
+    /// A rejected password or an untrusted certificate: no further request until the user acts.
+    nonisolated static func stopsRetries(_ error: Error) -> Bool {
+        OWAError.isAuthError(error)
+            || OWAError.untrustedCertificateInfo(from: error) != nil
+            || OWAError.loginHostApprovalInfo(from: error) != nil
     }
 
     // MARK: - Changes for MCP
@@ -1090,7 +1215,14 @@ final class CalendarService: ObservableObject {
 
     // MARK: - Meeting response
 
-    func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction) async throws {
+    func respondToMeeting(_ passedEvent: CalendarEvent, action: MeetingResponseAction) async throws {
+        // The caller's copy may predate the last sync (a card left open, an invitation row): the
+        // calendar's own is the one that knows about a cancellation.
+        let event = events.first { $0.id == passedEvent.id } ?? passedEvent
+        // Exchange refuses it anyway (ErrorCalendarIsCancelledForAccept). Stopping here keeps the
+        // optimistic answer off the timeline and tells the user why, whichever path asked: the
+        // meeting card, an old invitation email, the invitation panel or "Overview".
+        guard !event.isCancelled else { throw CalendarProviderError.meetingCancelled }
         guard let provider = providers.first(where: { $0.account.id == event.accountID }) else {
             #if DEBUG
             DiagnosticLog.event("respondToMeeting: no provider for account, providers=\(providers.count)")
@@ -1126,6 +1258,11 @@ final class CalendarService: ObservableObject {
             #endif
             dropAnswer(answer, eventIDs: [event.id])
             applyResponseType(event.responseType, to: event.id)
+            if case CalendarProviderError.meetingCancelled = error {
+                // Cancelled since the last sync: fetch the cancellation, so the card and the lists
+                // stop offering an answer.
+                syncNow()
+            }
             applyBlockingError(error, context: "respondToMeeting")
             log.error("respondToMeeting failed eventID=\(event.id, privacy: .public) error=\(error.localizedDescription, privacy: .private)")
             throw error
@@ -1137,7 +1274,11 @@ final class CalendarService: ObservableObject {
     /// occurrence of the series in memory for a series answer, then syncs to bring back the
     /// occurrences Exchange left alone — and goes back to the old one if Exchange refuses. The caller (the MCP tool) counts the request against its own budget and
     /// reports failures to the circuit breaker.
-    func respondToCalendarEvent(_ event: CalendarEvent, action: MeetingResponseAction, series: Bool, notes: String, sendResponse: Bool) async throws {
+    func respondToCalendarEvent(_ passedEvent: CalendarEvent, action: MeetingResponseAction, series: Bool, notes: String, sendResponse: Bool) async throws {
+        // Same guard as `respondToMeeting`: a series answer, a silent one or one with a comment
+        // comes this way (the invitation panel with its bell off, the card's series answer).
+        let event = events.first { $0.id == passedEvent.id } ?? passedEvent
+        guard !event.isCancelled else { throw CalendarProviderError.meetingCancelled }
         guard let provider = providers.first(where: { $0.account.id == event.accountID }) else {
             throw CalendarProviderError.notSupported
         }
@@ -1164,6 +1305,7 @@ final class CalendarService: ObservableObject {
         } catch {
             dropAnswer(answer, eventIDs: affectedIDs)
             for (id, old) in previous { applyResponseType(old, to: id) }
+            if case CalendarProviderError.meetingCancelled = error { syncNow() }
             log.error("respondToCalendarEvent failed eventID=\(event.id, privacy: .public) error=\(error.localizedDescription, privacy: .private)")
             throw error
         }

@@ -14,6 +14,7 @@ struct MeetingRowView: View {
     @EnvironmentObject private var calendarService: CalendarService
     @EnvironmentObject private var localization: LocalizationService
     @State private var didCopy = false
+    @State private var isHovering = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -136,7 +137,14 @@ struct MeetingRowView: View {
         .background(rowBackground)
         .opacity(isPast ? 0.5 : 1)
         .contentShape(Rectangle())
-        .meetingCopyContextMenu(event, localization: localization)
+        .overlay(alignment: .trailing) {
+            if isHovering, event.joinURLForActions == nil, calendarService.canDeleteCancelled(event) {
+                CancelledTrashButton(event: event, compact: compact)
+                    .padding(.trailing, 14)
+            }
+        }
+        .onHover { isHovering = $0 }
+        .meetingCopyContextMenu(event, localization: localization, service: calendarService)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(a11yEventSummary)
     }

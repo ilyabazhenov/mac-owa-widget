@@ -160,6 +160,7 @@ actor SystemEventKitStore: EventKitStoring {
             externalIdentifier: event.calendarItemExternalIdentifier,
             calendarIdentifier: event.calendar?.calendarIdentifier ?? "",
             calendarTitle: event.calendar?.title ?? "",
+            calendarAllowsModifications: event.calendar?.allowsContentModifications ?? true,
             title: event.title,
             startDate: start,
             endDate: end,

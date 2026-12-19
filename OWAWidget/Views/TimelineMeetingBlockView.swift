@@ -60,7 +60,7 @@ struct TimelineMeetingBlockView: View {
         // A popover closed under the pointer sends no hover exit: start every opening unhovered.
         .onReceive(NotificationCenter.default.publisher(for: .owaPopoverDidOpen)) { _ in isHovering = false }
         .onDisappear { isHovering = false }
-        .meetingCopyContextMenu(event, localization: localization)
+        .meetingCopyContextMenu(event, localization: localization, service: calendarService)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(a11yEventSummary)
     }
@@ -106,6 +106,10 @@ struct TimelineMeetingBlockView: View {
                 .accessibilityLabel(localization.tr("a11y.meeting.join", event.title))
                 .accessibilityHint(localization.tr("meeting.join.help", event.platform.displayName(localization: localization)))
             }
+        } else if (isHovering || isSelected), calendarService.canDeleteCancelled(event) {
+            // A cancelled meeting has no call to join: the trash takes that place, on hover only.
+            CancelledTrashButton(event: event, compact: compact)
+                .padding(.top, compact ? 1 : 3)
         }
     }
 

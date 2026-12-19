@@ -3,3 +3,6 @@
 "CFBundleName" = "OWA Widget";
 "NSCalendarsUsageDescription" = "OWA Widget читает календари, которые этот Mac уже синхронизирует, чтобы показывать ближайшую встречу и ссылку на звонок.";
 "NSCalendarsFullAccessUsageDescription" = "OWA Widget читает календари, которые этот Mac уже синхронизирует, чтобы показывать ближайшую встречу и ссылку на звонок.";
+"NSDocumentsFolderUsageDescription" = "OWA Widget читает файл из «Документов», когда вы или ваш ИИ-ассистент прикладываете его к письму.";
+"NSDesktopFolderUsageDescription" = "OWA Widget читает файл с рабочего стола, когда вы или ваш ИИ-ассистент прикладываете его к письму.";
+"NSDownloadsFolderUsageDescription" = "OWA Widget читает файл из «Загрузок», когда вы или ваш ИИ-ассистент прикладываете его к письму.";

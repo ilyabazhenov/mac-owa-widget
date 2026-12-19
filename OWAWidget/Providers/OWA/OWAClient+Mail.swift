@@ -57,8 +57,12 @@ extension OWAClient {
     ///
     /// - Parameter mayRepeat: whether a request dropped by the connection may be sent again, as
     ///   in `ewsCall`: `false` for anything that sends mail.
+    ///
+    /// - Parameter rawContent: bytes put in place of `OWAMailPayloads.attachmentContentMarker`
+    ///   as they are (a file's base64), so they are never escaped character by character.
     func mailServiceCall(
-        action: String, payload: [String: Any], mayRepeat: Bool = true, uncertainAsMail: Bool = true, attempt: Int = 0
+        action: String, payload: [String: Any], mayRepeat: Bool = true, uncertainAsMail: Bool = true,
+        rawContent: Data? = nil, attempt: Int = 0
     ) async throws -> Data {
         let canary = try await ensureCanary()
         try Task.checkCancellation()
@@ -74,7 +78,7 @@ extension OWAClient {
         ]
         guard let serviceURL = components.url else { throw OWAError.invalidURL("/owa/service.svc") }
 
-        let body = Data(Self.serializeJSONTypeFirst(payload).utf8)
+        let body = Self.insertingRawContent(rawContent, into: Data(Self.serializeJSONTypeFirst(payload).utf8))
         // Pictures make a request megabytes long: time to upload them at a slow ~50 KB/s.
         var request = URLRequest(url: serviceURL, timeoutInterval: max(30, Double(body.count) / 50_000))
         request.httpMethod = "POST"
@@ -116,7 +120,8 @@ extension OWAClient {
             guard attempt < 1 else { throw OWAError.httpError(http.statusCode, "\(action) auth retry exhausted") }
             try await authenticate()
             return try await mailServiceCall(
-                action: action, payload: payload, mayRepeat: mayRepeat, uncertainAsMail: uncertainAsMail, attempt: attempt + 1
+                action: action, payload: payload, mayRepeat: mayRepeat, uncertainAsMail: uncertainAsMail,
+                rawContent: rawContent, attempt: attempt + 1
             )
         }
         guard (200..<300).contains(http.statusCode) else {
@@ -414,11 +419,12 @@ extension OWAClient {
         }
     }
 
-    /// With pasted pictures the message is always saved first, the pictures attached to the draft
-    /// and only then sent: a reply or a forward cannot carry them in `CreateItem` itself.
+    /// With pasted pictures or files the message is always saved first, they are attached to the
+    /// draft and only then is it sent: a reply or a forward cannot carry them in `CreateItem`.
     private func createMessage(_ outgoing: MailOutgoing) async throws -> MailItemRef? {
+        guard outgoing.attachmentBytes <= MailOutgoing.maxAttachmentBytes else { throw MailError.messageTooLarge }
         var draft = outgoing
-        if !outgoing.inlineImages.isEmpty { draft.send = false }
+        if outgoing.needsDraftFirst { draft.send = false }
         let created = try await preferringOWA("Mail CreateItem") {
             let json = try await mailSendingCall(
                 action: "CreateItem",
@@ -437,13 +443,22 @@ extension OWAClient {
             return OWAMailParsers.createdItemRef(fromSOAP: body)
         }
         if !draft.send, let created { draftKinds[created.id] = outgoing.kind }
-        guard !outgoing.inlineImages.isEmpty else { return created }
+        guard outgoing.needsDraftFirst else { return created }
         guard let created else { throw MailError.serverError("no draft id") }
-        let ref: MailItemRef
+        var ref = created
         do {
-            ref = try await attachInlineImages(outgoing.inlineImages, to: created)
+            if !outgoing.removedOriginalAttachments.isEmpty {
+                ref = try await removeOriginalAttachments(outgoing.removedOriginalAttachments, from: ref)
+            }
+            if !outgoing.inlineImages.isEmpty {
+                ref = try await attachInlineImages(outgoing.inlineImages, to: ref)
+            }
+            if !outgoing.attachments.isEmpty {
+                ref = try await attachFiles(outgoing.attachments, to: ref)
+            }
         } catch {
-            // A draft without its pictures would show empty frames: it goes, and the user retries.
+            // A draft without its pictures or files would go out incomplete: it goes, and the
+            // user retries.
             try? await mailDeleteDraft(created)
             throw error
         }
@@ -452,6 +467,93 @@ extension OWAClient {
             return nil
         }
         return ref
+    }
+
+    /// Attaches files to a saved draft, one request per file. Never repeated after a lost
+    /// answer: a file attached twice would reach the recipients twice. Returns the draft with
+    /// its latest change key.
+    func attachFiles(_ files: [MailOutgoingFile], to draft: MailItemRef) async throws -> MailItemRef {
+        var ref = draft
+        // NTLM on a fresh connection answers the first request with a 401 and may make the
+        // client send the body again: a cheap request first, so the upload rides an
+        // authenticated connection.
+        if files.contains(where: { $0.data.count > 1_000_000 }) {
+            _ = try? await mailServiceCall(action: "GetItem", payload: OWAMailPayloads.getItem(MailItemRef(id: draft.id, changeKey: nil), timeZoneID: windowsTimezoneID()))
+        }
+        for (index, file) in files.enumerated() {
+            try Task.checkCancellation()
+            ref = try await attachFile(file, to: ref, note: "file \(index + 1)/\(files.count) bytes=\(file.data.count)")
+        }
+        return ref
+    }
+
+    private func attachFile(_ file: MailOutgoingFile, to draft: MailItemRef, note: String) async throws -> MailItemRef {
+        let parent = MailItemRef(id: draft.id, changeKey: nil)
+        let content = file.data.base64EncodedData()
+        let updated: MailItemRef?
+        do {
+            updated = try await preferringOWA("Mail CreateAttachment") {
+                let json = try await owaChangeCall(
+                    action: "CreateAttachment",
+                    payload: OWAMailPayloads.createFileAttachmentJSON(parent: parent, file: file, timeZoneID: windowsTimezoneID()),
+                    mayRepeat: false, note: note, rawContent: content
+                )
+                return OWAMailParsers.attachmentRootItemRef(fromJSON: json)
+            } ews: {
+                let body = try await ewsCall(
+                    action: "CreateAttachment",
+                    soap: OWAMailPayloads.createFileAttachmentSOAP(parent: parent, file: file),
+                    mayRepeat: false, note: note, rawContent: content
+                )
+                return OWAMailParsers.attachmentRootItemRef(fromSOAP: body)
+            }
+        } catch MailError.sendUncertain {
+            // Only an upload broke, nothing was sent: the caller deletes the draft.
+            throw URLError(.networkConnectionLost)
+        } catch {
+            if Self.isMessageTooLarge(error) { throw MailError.messageTooLarge }
+            throw error
+        }
+        if let updated { return updated }
+        return try await mailMessage(MailItemRef(id: draft.id, changeKey: nil)).ref
+    }
+
+    /// The server's ways of saying a request or a message is too big.
+    static func isMessageTooLarge(_ error: Error) -> Bool {
+        switch error {
+        case OWAError.httpError(413, _):
+            return true
+        case OWAError.httpError(let status, let message) where status >= 400:
+            return message.localizedCaseInsensitiveContains("Maximum request length exceeded")
+                || message.localizedCaseInsensitiveContains("ErrorMessageSizeExceeded")
+                || message.localizedCaseInsensitiveContains("Request Entity Too Large")
+        case OWAError.ewsError(let code):
+            return code == "ErrorMessageSizeExceeded" || code == "ErrorAttachmentSizeLimitExceeded"
+        default:
+            return false
+        }
+    }
+
+    /// Takes off a forward's draft the copies of the original's attachments the user removed.
+    private func removeOriginalAttachments(_ removed: [MailAttachmentInfo], from draft: MailItemRef) async throws -> MailItemRef {
+        let current = try await mailDraftForReview(draft)
+        let ids = OWAMailPayloads.matchingAttachments(removed, in: current.attachments)
+        guard !ids.isEmpty else { return current.ref }
+        let updated = try await preferringOWA("Mail DeleteAttachment") {
+            let json = try await owaChangeCall(
+                action: "DeleteAttachment",
+                payload: OWAMailPayloads.deleteAttachmentsJSON(ids, timeZoneID: windowsTimezoneID()),
+                mayRepeat: true, note: "count=\(ids.count)"
+            )
+            return OWAMailParsers.attachmentRootItemRef(fromJSON: json)
+        } ews: {
+            let body = try await ewsCall(
+                action: "DeleteAttachment", soap: OWAMailPayloads.deleteAttachmentsSOAP(ids), mayRepeat: true, note: "count=\(ids.count)"
+            )
+            return OWAMailParsers.attachmentRootItemRef(fromSOAP: body)
+        }
+        if let updated { return updated }
+        return try await mailMessage(MailItemRef(id: draft.id, changeKey: nil)).ref
     }
 
     /// Repeating it is harmless at worst (a picture attached twice to an unsent draft).
@@ -527,10 +629,12 @@ extension OWAClient {
     ///   for anything else (`area`).
     func owaChangeCall(
         action: String, payload: [String: Any], mayRepeat: Bool, note: String, area: String = "Mail",
-        acceptedCodes: Set<String> = []
+        acceptedCodes: Set<String> = [], rawContent: Data? = nil
     ) async throws -> Any {
         log.info("OWA \(area, privacy: .public) \(action, privacy: .public) \(note, privacy: .public)")
-        let data = try await mailServiceCall(action: action, payload: payload, mayRepeat: mayRepeat, uncertainAsMail: area == "Mail")
+        let data = try await mailServiceCall(
+            action: action, payload: payload, mayRepeat: mayRepeat, uncertainAsMail: area == "Mail", rawContent: rawContent
+        )
         guard let json = try? JSONSerialization.jsonObject(with: data) else { throw OWAError.invalidResponse }
         let code = OWAMailParsers.errorCode(in: json)
         DiagnosticLog.event("\(area) \(action) via OWA code=\(code ?? "NoError")")
@@ -552,16 +656,17 @@ extension OWAClient {
     ///   with the body (`ErrorNameResolutionNoResults` for ResolveNames).
     func ewsCall(
         action: String, soap: String, mayRepeat: Bool, note: String, area: String = "Mail",
-        acceptedCodes: Set<String> = [], attempt: Int = 0
+        acceptedCodes: Set<String> = [], rawContent: Data? = nil, attempt: Int = 0
     ) async throws -> String {
+        let requestBody = Self.insertingRawContent(rawContent, into: Data(soap.utf8))
         // Pictures make a request megabytes long: time to upload them at a slow ~50 KB/s.
-        var request = URLRequest(url: try url("/EWS/Exchange.asmx"), timeoutInterval: max(30, Double(soap.utf8.count) / 50_000))
+        var request = URLRequest(url: try url("/EWS/Exchange.asmx"), timeoutInterval: max(30, Double(requestBody.count) / 50_000))
         request.httpMethod = "POST"
         request.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.setValue("\"http://schemas.microsoft.com/exchange/services/2006/messages/\(action)\"", forHTTPHeaderField: "SOAPAction")
         addCommonHeaders(&request)
-        request.httpBody = Data(soap.utf8)
-        log.info("EWS \(area, privacy: .public) \(action, privacy: .public) \(note, privacy: .public) bytes=\(soap.utf8.count, privacy: .public)")
+        request.httpBody = requestBody
+        log.info("EWS \(area, privacy: .public) \(action, privacy: .public) \(note, privacy: .public) bytes=\(requestBody.count, privacy: .public)")
 
         let (data, response): (Data, URLResponse)
         do {
@@ -569,7 +674,7 @@ extension OWAClient {
         } catch let urlErr as URLError where mayRepeat && urlErr.code == .networkConnectionLost && attempt < 1 {
             DiagnosticLog.event("\(area) \(action) URLError \(urlErr.code.rawValue), re-authenticating")
             try await authenticate()
-            return try await ewsCall(action: action, soap: soap, mayRepeat: mayRepeat, note: note, area: area, acceptedCodes: acceptedCodes, attempt: attempt + 1)
+            return try await ewsCall(action: action, soap: soap, mayRepeat: mayRepeat, note: note, area: area, acceptedCodes: acceptedCodes, rawContent: rawContent, attempt: attempt + 1)
         } catch let urlErr as URLError where !mayRepeat && Self.mayHaveReachedServer(urlErr) {
             DiagnosticLog.event("\(area) \(action) URLError \(urlErr.code.rawValue): outcome unknown, not repeated")
             throw MailError.sendUncertain
@@ -578,7 +683,7 @@ extension OWAClient {
         if OWAError.isSessionStaleStatus(http.statusCode) {
             guard attempt < 1 else { throw OWAError.httpError(http.statusCode, "EWS \(area) \(action) auth retry exhausted") }
             try await authenticate()
-            return try await ewsCall(action: action, soap: soap, mayRepeat: mayRepeat, note: note, area: area, acceptedCodes: acceptedCodes, attempt: attempt + 1)
+            return try await ewsCall(action: action, soap: soap, mayRepeat: mayRepeat, note: note, area: area, acceptedCodes: acceptedCodes, rawContent: rawContent, attempt: attempt + 1)
         }
         let body = String(data: data, encoding: .utf8) ?? ""
         guard (200..<300).contains(http.statusCode) else {

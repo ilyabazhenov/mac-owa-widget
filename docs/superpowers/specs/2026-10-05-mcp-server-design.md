@@ -232,7 +232,8 @@
 | `offline` | нет сети или VPN, запрос не дошёл | ходящие в Exchange |
 | `exchange_error` | Exchange отказал по другой причине | ходящие в Exchange |
 | `unconfirmed` | запрос ушёл, но Exchange не подтвердил — проверить, прежде чем повторять | `create_meeting`, `cancel_meeting`, `respond_to_meeting`, `prepare_mail` |
-| `too_large` | вложение больше 25 МБ | `get_mail_attachment` |
+| `too_large` | вложение больше 150 МБ; у `prepare_mail` — вложения больше 36 МБ на письмо или Exchange отказал по размеру | `get_mail_attachment`, `prepare_mail` |
+| `attachment_refused` | файл нельзя приложить: путь вне домашней папки, скрытая папка, `~/Library`, не обычный файл, macOS не дала прочитать, вложенное письмо | `prepare_mail` |
 
 ## Инструменты
 

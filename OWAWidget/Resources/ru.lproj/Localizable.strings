@@ -237,6 +237,7 @@
 "meeting.rsvp.response.sent" = "Ответ отправлен";
 "meeting.rsvp.pending.help" = "Ожидает ответа";
 "meeting.rsvp.error.provider.not.supported" = "Этот календарь не поддерживает ответы на приглашения.";
+"meeting.rsvp.error.cancelled" = "Встреча отменена организатором, ответить на неё уже нельзя.";
 "meeting.rsvp.error.send.failed" = "Ошибка отправки";
 "a11y.meeting.rsvp.pending" = "Ожидает ответа";
 
@@ -662,8 +663,7 @@
 "mail.compose.external" = "Письмо уйдёт за пределы организации: %@";
 "mail.compose.invalid" = "Это не адреса: %@";
 "mail.compose.quoted" = "%@, %@ — цитату добавит Exchange";
-"mail.compose.forwardAttachments" = "Уйдут вместе с письмом: %@";
-"mail.compose.noAttachments" = "Картинки можно вставить прямо в текст (⌘V или перетащить). Файлы прикрепляются в OWA.";
+"mail.compose.noAttachments" = "Картинки можно вставить прямо в текст (⌘V или перетащить). Файлы — кнопкой «Прикрепить» или перетащите их в окно.";
 "mail.compose.imagesTooLarge" = "Картинки занимают %@, а Exchange примет не больше %@: уберите часть из них.";
 "mail.compose.saveDraft" = "В черновики";
 "mail.compose.send" = "Отправить";
@@ -984,3 +984,58 @@
 "preferences.invitations.replySection" = "Ответ на приглашение";
 "preferences.invitations.notifyOrganizer" = "Сообщать организатору об ответе";
 "preferences.invitations.notifyOrganizer.hint" = "Начальное положение флажка «Сообщить организатору» в карточке встречи и колокольчика в панели приглашений; перед каждым ответом его можно поменять. Без уведомления ответ сохраняется только у вас, а организатор видит «нет ответа».";
+
+/* Invitation panel: what else is on at the meeting's time */
+"invitations.conflict.free" = "Свободно, пересечений нет";
+"invitations.conflict.series.free" = "Свободно во всех повторениях (%d)";
+"invitations.conflict.single" = "Пересекается: %1$@ %2$@";
+"invitations.conflict.tentative" = "Пересекается со встречей под вопросом: %1$@ %2$@";
+"invitations.conflict.multiple" = "Пересекается со встречами (%1$d): %2$@";
+"invitations.conflict.more" = "и ещё %d";
+"invitations.conflict.series" = "Пересечения в повторениях: %1$d из %2$d — %3$@";
+
+/* Deleting a cancelled meeting: nobody is told, it goes to Deleted Items */
+"meeting.cancelled.delete" = "Удалить из календаря";
+"meeting.cancelled.deleting" = "Удаляем…";
+"meeting.cancelled.retry" = "Повторить";
+"meeting.cancelled.deleted" = "Удалено из календаря, встреча в «Удалённых» в почте";
+"meeting.cancelled.deleted.part" = "Удалено %1$d из %2$d";
+"meeting.cancelled.delete.failed" = "Не удалось удалить: %@";
+"meeting.cancelled.banner" = "Организатор отменил встречу";
+"meeting.cancelled.delete.help" = "Никто не получит письма. Встречу можно вернуть из «Удалённых» в почте.";
+"meeting.cancelled.delete.all" = "Удалить все отменённые (%d)…";
+"meeting.cancelled.delete.all.title" = "Удалить отменённые встречи (%d)?";
+"meeting.cancelled.delete.all.note" = "Они попадут в «Удалённые» в почте. Организаторы ничего не узнают.";
+"meeting.cancelled.delete.all.confirm" = "Удалить (%d)";
+"meeting.cancelled.delete.all.keep" = "Оставить";
+"meeting.cancelled.series" = "%@, вся серия";
+
+/* Compose: attachments */
+"mail.compose.attach" = "Прикрепить";
+"mail.compose.attach.help" = "Прикрепить файлы (⇧⌘A)";
+"mail.compose.attachments.total" = "Вложения (%1$d): %2$@ из %3$@";
+"mail.compose.attachments.tooLarge" = "Больше, чем примет сервер: уберите часть файлов.";
+"mail.compose.attachments.unreadable" = "Не удалось прочитать: %@";
+"mail.compose.attachments.preview" = "Посмотреть";
+"mail.compose.attachments.restore" = "Вернуть";
+"mail.compose.attachments.fromOriginal" = "Из пересылаемого письма";
+"mail.compose.attachments.remove" = "Убрать";
+"mail.compose.attachments.hint" = "Картинку, брошенную в текст, получатель увидит в письме; остальные файлы уходят вложениями.";
+"mail.compose.sending.attachments" = "Загружаю вложения и отправляю…";
+
+/* MCP: files from the Mac in prepare_mail */
+"mcp.mail.attachFiles" = "Давать прикладывать файлы с Mac";
+"mcp.mail.attachFiles.description" = "Ассистент сможет приложить к письму файл с диска, указав путь. Скрытые папки, ~/Library (кроме облачных папок в ~/Library/CloudStorage) и всё вне домашней папки недоступны. Каждый файл виден в окне подтверждения, его можно открыть и посмотреть до отправки. Ассистента может уговорить чужое письмо отправить ваш файл наружу — смотрите, что уходит.";
+
+/* MCP prepare_mail: attached files in the confirmation panel */
+"mcp.mail.confirm.files" = "Вложения (%1$d): %2$@";
+"mcp.mail.confirm.files.preview" = "Посмотреть";
+"mcp.mail.confirm.files.finder" = "Показать в Finder";
+"mcp.mail.confirm.files.fromDisk" = "с Mac: %@";
+"mcp.mail.confirm.files.fromMail" = "из письма «%1$@» · %2$@";
+"mcp.mail.confirm.files.fromMeeting" = "из встречи «%@»";
+"mcp.mail.confirm.files.fromMailbox" = "из почты";
+"mcp.mail.confirm.files.program" = "Это программа или скрипт: такие файлы часто несут вирусы.";
+"mcp.mail.confirm.files.mismatch" = "Расширение не совпадает с содержимым: файл выдаёт себя за другой.";
+"mcp.mail.confirm.files.external.disk" = "Файл с вашего Mac уйдёт за пределы организации.";
+"mcp.mail.confirm.files.external.mailbox" = "Вложение из почты уйдёт за пределы организации: %@";

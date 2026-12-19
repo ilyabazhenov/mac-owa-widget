@@ -74,6 +74,13 @@ final class MCPMailTools {
     /// Pause after the user declined or let a panel expire.
     static let pauseAfterDecline: TimeInterval = 20
     static let duplicateWindow: TimeInterval = 10 * 60
+    /// Files one prepare_mail call attaches at most.
+    nonisolated static let maxOutgoingAttachments = 10
+    /// What prepare_mail may spend before its panel, as cancel_meeting does: the client gives up
+    /// at 60 seconds, and the user needs time to read.
+    static let mailCallBudget: TimeInterval = 50
+    static let minimumMailPanelTime: TimeInterval = 20
+    static let attachFilesDisabledMessage = "Attaching files from the Mac is turned off: ask the user to turn on “Allow attaching files from the Mac” in OWA Widget settings → AI (MCP) → Mail. Nothing was sent."
     /// Conversations per `set_mail_read` call.
     nonisolated static let maxThreadsPerMark = 50
     /// Conversations per `GetConversationItems` of `set_mail_read`: 50 take five requests of the
@@ -107,12 +114,18 @@ final class MCPMailTools {
     private let canArrange: () -> Bool
     /// `attachment_id`, `inline_images`, `cid:` images in `html` and get_mail_attachment.
     private let canDownloadAttachments: () -> Bool
+    /// Files from the Mac in prepare_mail (`attachments` with a `path`).
+    private let canAttachFiles: () -> Bool
     private weak var readMarker: MCPMailReadMarking?
     private weak var arrangeObserver: MCPMailArrangeObserving?
     /// The calendar behind meeting messages: `event_id`, `my_response`, `conflicts`.
     private weak var meetingCalendar: MCPMeetingCalendar?
     private let clock: () -> Date
     private let timeZoneProvider: () -> TimeZone
+    private let uptime: () -> TimeInterval
+    /// The home folder prepare_mail's `path` must be inside; tests pass a folder of their own, so
+    /// they never touch the real ~/Documents (a privacy prompt would hang `swift test`).
+    private let homeDirectory: URL
     private let confirmationTimeout: TimeInterval
     /// The scheme of `open_url` links: this copy's own, so a development build's links do not
     /// open the release one.
@@ -145,14 +158,19 @@ final class MCPMailTools {
         canOrganize: @escaping () -> Bool = { false },
         canArrange: @escaping () -> Bool = { false },
         canDownloadAttachments: @escaping () -> Bool = { false },
+        canAttachFiles: @escaping () -> Bool = { false },
         readMarker: MCPMailReadMarking? = nil,
         arrangeObserver: MCPMailArrangeObserving? = nil,
         meetingCalendar: MCPMeetingCalendar? = nil,
         confirmationTimeout: TimeInterval = MCPCalendarTools.confirmationTimeout,
         clock: @escaping () -> Date = { Date() },
         timeZone: @escaping () -> TimeZone = { AppTimeZone.zone },
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         linkScheme: String = AppURLRoute.currentScheme
     ) {
+        self.uptime = uptime
+        self.homeDirectory = homeDirectory
         self.linkScheme = linkScheme
         self.calendarService = calendarService
         self.accessGuard = accessGuard
@@ -164,6 +182,7 @@ final class MCPMailTools {
         self.canOrganize = canOrganize
         self.canArrange = canArrange
         self.canDownloadAttachments = canDownloadAttachments
+        self.canAttachFiles = canAttachFiles
         self.readMarker = readMarker
         self.arrangeObserver = arrangeObserver
         self.meetingCalendar = meetingCalendar
@@ -611,7 +630,10 @@ final class MCPMailTools {
         let downloads = canDownloadAttachments()
         let attachments = message.visibleAttachments
         if !attachments.isEmpty {
-            fields["attachments"] = attachmentsJSON(attachments, accountID: accountID)
+            fields["attachments"] = attachmentsJSON(
+                attachments, accountID: accountID,
+                source: .mail(subject: message.subject, from: message.from?.displayName ?? message.from?.email ?? "")
+            )
         }
         if let meeting = message.meeting {
             fields["meeting"] = meetingJSON(meeting, of: message, coder, &meetings)
@@ -667,7 +689,9 @@ final class MCPMailTools {
     }
 
     /// `attachments` of an email or a meeting; `attachment_id` only while downloading is allowed.
-    private func attachmentsJSON(_ attachments: [MailAttachmentInfo], accountID: UUID, fromMeeting: Bool = false) -> JSONValue {
+    private func attachmentsJSON(
+        _ attachments: [MailAttachmentInfo], accountID: UUID, fromMeeting: Bool = false, source: MCPAttachmentStore.Source? = nil
+    ) -> JSONValue {
         let downloads = canDownloadAttachments()
         return .array(attachments.map { attachment in
             var item: [String: JSONValue] = [
@@ -677,7 +701,7 @@ final class MCPMailTools {
             ]
             // An attached message is remembered too: asked for by its Exchange id, it gets
             // a refusal that says what it is.
-            if downloads { remember(attachment, accountID: accountID, fromMeeting: fromMeeting) }
+            if downloads { remember(attachment, accountID: accountID, fromMeeting: fromMeeting, source: source) }
             if attachment.isItemAttachment {
                 // Not a file: it opens in OWA Widget, so it has nothing to download by.
                 item["attached_message"] = true
@@ -688,10 +712,10 @@ final class MCPMailTools {
         })
     }
 
-    private func remember(_ attachment: MailAttachmentInfo, accountID: UUID, fromMeeting: Bool = false) {
+    private func remember(_ attachment: MailAttachmentInfo, accountID: UUID, fromMeeting: Bool = false, source: MCPAttachmentStore.Source? = nil) {
         attachmentStore.remember(MCPAttachmentStore.Entry(
             id: attachment.id, accountID: accountID, name: attachment.name, contentType: attachment.contentType,
-            size: attachment.size, isItemAttachment: attachment.isItemAttachment, fromMeeting: fromMeeting
+            size: attachment.size, isItemAttachment: attachment.isItemAttachment, fromMeeting: fromMeeting, source: source
         ))
     }
 
@@ -1244,6 +1268,9 @@ final class MCPMailTools {
             throw ToolError("`\(name)` contains invisible characters (zero-width spaces, Unicode tags, variation selectors, blank Braille cells, control characters), which the user cannot see in the confirmation. Remove them.")
         }
 
+        let startedAt = uptime()
+        let attachmentRequests = try attachmentRequests(arguments)
+
         var original: MailMessage?
         if kind != .new {
             let id = try requiredID(arguments, "message_id", from: "get_mail_thread")
@@ -1271,7 +1298,9 @@ final class MCPMailTools {
         let outgoing = MailOutgoing(kind: kind, reference: original?.ref, to: to, cc: cc, subject: subjectArgument, body: RichText(plain: body))
 
         let key = [account.id.uuidString, "\(kind)", original?.ref.id ?? "", to.map { $0.lowercased() }.sorted().joined(separator: ","),
-                   cc.map { $0.lowercased() }.sorted().joined(separator: ","), subjectArgument, body].joined(separator: "|")
+                   cc.map { $0.lowercased() }.sorted().joined(separator: ","), subjectArgument, body,
+                   attachmentRequests.map(\.identity).joined(separator: ",")]
+            .joined(separator: "|")
         let now = clock()
         recentSends = recentSends.filter { now.timeIntervalSince($0.value.date) < Self.duplicateWindow }
         if let earlier = recentSends[key] {
@@ -1297,6 +1326,8 @@ final class MCPMailTools {
         if let block = MCPAccessGuard.blockError(calendarService.syncStatus) { return .failure(block) }
         isConfirming = true
         defer { isConfirming = false }
+        // Read only now, past every limit: a refused call downloads and reads nothing.
+        let files = try await fetchAttachments(attachmentRequests)
 
         // A draft first, read back: for a reply Exchange works the recipients out itself (the
         // original's Reply-To, everyone on a reply-all) and may add them to the ones asked for.
@@ -1320,6 +1351,13 @@ final class MCPMailTools {
             throw error
         } catch {
             return .failure(MCPToolError.code(for: error), "OWA Widget could not prepare the email: \(error.localizedDescription). Nothing was sent.")
+        }
+
+        // The files go up only after Send: before the panel there must be time left to read it.
+        let panelTimeout = min(confirmationTimeout, Self.mailCallBudget - (uptime() - startedAt))
+        guard panelTimeout >= Self.minimumMailPanelTime else {
+            discardDraft(prepared.draft, account)
+            return .failure(.exchangeError, "Exchange and the files took too long to leave the user time to read the email before the request times out. Nothing was sent; try again, or ask the user to write it in OWA Widget's compose window.")
         }
 
         let known = Set(([original?.from?.email] + (original?.to ?? []).map(\.email) + (original?.cc ?? []).map(\.email)).compactMap { $0?.lowercased() })
@@ -1347,13 +1385,14 @@ final class MCPMailTools {
             original: original.map { MCPMailProposal.Original(from: $0.from?.displayName ?? "", subject: $0.subject, received: $0.received) },
             // Everything the draft carries, inline pictures included: a forward sends them all.
             forwardedAttachments: prepared.attachments.map(\.name),
+            attachments: files,
             client: client ?? "",
             externalCheckAvailable: ownDomain != nil,
             canOpenDraft: canHandOff()
         )
 
         panelTimes.append(now)
-        let answer = await confirmer.confirm(proposal, timeout: confirmationTimeout)
+        let answer = await confirmer.confirm(proposal, timeout: panelTimeout)
         if answer != .confirmed { discardDraft(prepared.draft, account) }
         if answer == .rejected || answer == .timedOut { lastDecline = clock() }
         switch answer {
@@ -1366,37 +1405,77 @@ final class MCPMailTools {
         case .rejected:
             return .failure(.userDeclined, "The user declined in OWA Widget. Nothing was sent; do not retry unless the user asks.")
         case .handedOff where proposal.canOpenDraft:
-            handOff(MailComposeRequest(kind: kind, original: original, to: to, cc: cc, subject: shownSubject, body: body))
+            var request = MailComposeRequest(kind: kind, original: original, to: to, cc: cc, subject: shownSubject, body: body)
+            var lost: [String] = []
+            for file in files {
+                if let url = try? MailAttachmentFiles.writeCopy(file.file.data, name: file.file.name, under: MailAttachmentFiles.handoffDirectory) {
+                    request.attachmentFiles.append(url)
+                } else {
+                    lost.append(file.file.name)
+                }
+            }
+            if !lost.isEmpty { MCPDebugLog.log("prepare_mail hand-off lost files count=\(lost.count)") }
+            handOff(request)
             var result = commonFields(coder, account)
             result["sent"] = false
             result["handed_off"] = true
-            result["note"] = "The user opened this email in OWA Widget's compose window to change and send it themselves. Nothing has been sent yet; do not call prepare_mail for it again."
+            if !files.isEmpty { result["attachments"] = .array(request.attachmentFiles.map { .string($0.lastPathComponent) }) }
+            if lost.isEmpty {
+                result["note"] = "The user opened this email in OWA Widget's compose window to change and send it themselves. Nothing has been sent yet; do not call prepare_mail for it again."
+            } else {
+                result["attachments_not_handed_over"] = .array(lost.map(JSONValue.string))
+                result["note"] = .string("The user opened this email in OWA Widget's compose window to change and send it themselves, but OWA Widget could not pass on \(lost.count == 1 ? "one file" : "\(lost.count) files") (attachments_not_handed_over): tell the user to attach \(lost.count == 1 ? "it" : "them") there. Nothing has been sent yet; do not call prepare_mail for it again.")
+            }
             recentSends[key] = (now, result)
             return .success(result)
         case .handedOff:
             // The panel offered no draft button; treat a stray hand-off as a refusal.
             return .failure(.userDeclined, "The user declined in OWA Widget. Nothing was sent; do not retry unless the user asks.")
         case .timedOut:
-            return .failure(.confirmationTimeout, "The user did not answer in OWA Widget within \(Int(confirmationTimeout)) seconds. Nothing was sent; ask the user whether to try again.")
+            return .failure(.confirmationTimeout, "The user did not answer in OWA Widget within \(Int(panelTimeout)) seconds. Nothing was sent; ask the user whether to try again.")
         case .cancelled:
             return .failure(.cancelled, "The request was cancelled. Nothing was sent.")
         }
 
         // Past "Send" the request finishes even if the client cancels: a half-known outcome is
         // the worst one for an email.
-        guard accessGuard.permitRequest() == nil, let provider = calendarService.mailProvider(accountID: account.id) else {
+        // Every request of the send is paid for up front: the warm-up and each file, then SendItem.
+        let sendRequests = files.isEmpty ? 1 : files.count + 2
+        guard accessGuard.permitRequest(count: sendRequests) == nil, let provider = calendarService.mailProvider(accountID: account.id) else {
             discardDraft(prepared.draft, account)
             return .failure(.offline, "OWA Widget could not reach Exchange right now. Nothing was sent.")
         }
         let guardRef = accessGuard
         let draft = prepared.draft
+        let outgoingFiles = files.map(\.file)
+        // Taken before the upload: a client that gave up and calls again must not send twice.
+        var pending = commonFields(coder, account)
+        pending["sent"] = false
+        pending["note"] = "This email is being sent with its attachments; check the Sent folder before sending it again."
+        recentSends[key] = (now, pending)
         let sending = Task { @MainActor in
             await guardRef.acquireSlot()
             defer { guardRef.releaseSlot() }
-            try await provider.mailSendDraft(draft)
+            var ref = draft
+            if !outgoingFiles.isEmpty {
+                do {
+                    ref = try await provider.mailAttachFiles(outgoingFiles, to: draft)
+                } catch {
+                    try? await provider.mailDeleteDraft(draft)
+                    throw AttachmentUploadFailure(underlying: error)
+                }
+            }
+            try await provider.mailSendDraft(ref)
         }
         do {
             try await sending.value
+        } catch let failure as AttachmentUploadFailure {
+            recentSends[key] = nil
+            accessGuard.report(failure.underlying, context: "mcp.mail.attach")
+            if case .messageTooLarge = failure.underlying as? MailError {
+                return .failure(.tooLarge, "Exchange refused the email as too large. Nothing was sent; attach fewer or smaller files.")
+            }
+            return .failure(MCPToolError.code(for: failure.underlying), "OWA Widget could not upload the attachments: \(failure.underlying.localizedDescription). Nothing was sent.")
         } catch {
             accessGuard.report(error, context: "mcp.mail.send")
             MCPDebugLog.log("prepare_mail send failed: \(error.localizedDescription)")
@@ -1404,6 +1483,8 @@ final class MCPMailTools {
                 sendTimes.append(now)
                 return .failure(.unconfirmed, "The connection broke while Exchange was sending. The email may have gone out: check the Sent folder (list_mail folder=sent) and do not send it again before that.")
             }
+            // Exchange refused outright: nothing went out, so the same email may be tried again.
+            recentSends[key] = nil
             return .failure(.exchangeError, "Exchange did not send the email: \(error.localizedDescription). It stays in the Drafts folder.")
         }
         sendTimes.append(now)
@@ -1413,9 +1494,172 @@ final class MCPMailTools {
         result["to"] = .array(prepared.to.map { JSONValue.string($0.email ?? $0.displayName) })
         result["cc"] = .array((prepared.cc + prepared.bcc).map { JSONValue.string($0.email ?? $0.displayName) })
         result["subject"] = .string(shownSubject)
+        if !files.isEmpty { result["attachments"] = .array(files.map { .string($0.file.name) }) }
         result["note"] = "Sent by Exchange; a copy is in the Sent folder."
         recentSends[key] = (now, result)
         return .success(result)
+    }
+
+    /// An upload failed before anything was sent; the draft is gone.
+    private struct AttachmentUploadFailure: Error {
+        let underlying: Error
+    }
+    /// One item of prepare_mail's `attachments`, checked but not read yet.
+    private enum AttachmentRequest {
+        case mailbox(raw: String, id: String, entry: MCPAttachmentStore.Entry)
+        case disk(raw: String)
+
+        /// What the duplicate key remembers: the file's id or path, not its bytes, so that a
+        /// refused call reads nothing.
+        var identity: String {
+            switch self {
+            case .mailbox(_, let id, _): "id:" + id
+            case .disk(let raw): "path:" + raw
+            }
+        }
+    }
+
+    /// `attachments` of prepare_mail, checked without reading anything: `{attachment_id}` (a file
+    /// an answer named) or `{path}` (a file on the Mac). Switches, ids and sizes the answer gave
+    /// are checked here, so that a wrong call is refused before any panel, download or read.
+    private func attachmentRequests(_ arguments: [String: JSONValue]) throws -> [AttachmentRequest] {
+        guard let raw = arguments["attachments"], raw != .null else { return [] }
+        guard let items = raw.arrayValue else {
+            throw ToolError("`attachments` must be an array of {\"attachment_id\": …} or {\"path\": …}")
+        }
+        guard items.count <= Self.maxOutgoingAttachments else {
+            throw ToolError("At most \(Self.maxOutgoingAttachments) attachments per email")
+        }
+        var result: [AttachmentRequest] = []
+        var known = 0
+        for item in items {
+            guard let fields = item.objectValue else {
+                throw ToolError("Each attachment must be {\"attachment_id\": …} or {\"path\": …}")
+            }
+            let id = fields["attachment_id"]?.stringValue?.trimmingCharacters(in: .whitespaces)
+            let path = fields["path"]?.stringValue
+            switch (id, path) {
+            case (let id?, nil) where !id.isEmpty:
+                let request = try mailboxRequest(id)
+                if case .mailbox(_, _, let entry) = request { known += entry.size }
+                result.append(request)
+            case (nil, let path?) where !path.isEmpty:
+                guard canAttachFiles() else { throw MCPToolError.settingOff(.attachFiles, Self.attachFilesDisabledMessage) }
+                result.append(.disk(raw: path))
+            default:
+                throw ToolError("Each attachment takes exactly one of `attachment_id` (from get_mail_thread, get_mail_message or get_event_details) or `path` (an absolute path on the Mac)")
+            }
+        }
+        guard known <= MailOutgoing.maxAttachmentBytes else { throw Self.attachmentsTooLarge }
+        return result
+    }
+
+    private static var attachmentsTooLarge: ToolError {
+        ToolError(.tooLarge, "The attachments come to more than \(MailOutgoing.maxAttachmentBytes / 1024 / 1024) MB, the most one email takes here. Nothing was sent; attach fewer or smaller files.")
+    }
+
+    private func mailboxRequest(_ raw: String) throws -> AttachmentRequest {
+        guard canDownloadAttachments() else { throw MCPToolError.settingOff(.downloadAttachments, Self.attachmentsDisabledMessage) }
+        let from = "get_mail_thread, get_mail_message or get_event_details"
+        let id = resolve(raw) ?? raw
+        guard let entry = attachmentStore.entry(id) else { throw Self.unknownID("attachment_id", raw, from: from) }
+        guard !entry.isItemAttachment else {
+            throw ToolError(.attachmentRefused, "`\(raw)` is an attached message (`attached_message: true`), not a file: it cannot be attached. Forward the email it came with instead (kind forward).")
+        }
+        guard entry.size <= MailOutgoing.maxAttachmentBytes else {
+            throw ToolError(.tooLarge, "`\(entry.name)` is \(entry.size) bytes; one email takes \(MailOutgoing.maxAttachmentBytes / 1024 / 1024) MB of attachments here.")
+        }
+        guard calendarService.mailAccounts.contains(where: { $0.id == entry.accountID }) else {
+            throw Self.unknownID("attachment_id", raw, from: from)
+        }
+        return .mailbox(raw: raw, id: id, entry: entry)
+    }
+
+    /// Downloads and reads the checked files, once: the panel shows these very bytes and they are
+    /// what is uploaded. Called only once the call has passed every limit.
+    private func fetchAttachments(_ requests: [AttachmentRequest]) async throws -> [MCPOutgoingAttachment] {
+        var result: [MCPOutgoingAttachment] = []
+        var total = 0
+        for request in requests {
+            let attachment: MCPOutgoingAttachment
+            switch request {
+            case .mailbox(let raw, let id, let entry):
+                attachment = try await mailboxAttachment(raw: raw, id: id, entry: entry)
+            case .disk(let raw):
+                attachment = try await diskAttachment(raw)
+            }
+            total += attachment.file.data.count
+            guard total <= MailOutgoing.maxAttachmentBytes else { throw Self.attachmentsTooLarge }
+            result.append(attachment)
+        }
+        return result
+    }
+
+    private func mailboxAttachment(raw: String, id: String, entry: MCPAttachmentStore.Entry) async throws -> MCPOutgoingAttachment {
+        guard let owner = calendarService.mailAccounts.first(where: { $0.id == entry.accountID }) else {
+            throw Self.unknownID("attachment_id", raw, from: "get_mail_thread, get_mail_message or get_event_details")
+        }
+        let data: Data
+        do {
+            data = try await attachmentStore.data(for: id) { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.request(owner, context: "mcp.mail.attachment") {
+                    try await $0.mailAttachment(id: id, maxBytes: MailOutgoing.maxAttachmentBytes)
+                }
+            }
+        } catch MailError.tooLarge(let size) {
+            throw ToolError(.tooLarge, "`\(entry.name)` is \(size) bytes; one email takes \(MailOutgoing.maxAttachmentBytes / 1024 / 1024) MB of attachments here.")
+        }
+        let origin: MCPOutgoingAttachment.Origin
+        switch entry.source {
+        case .mail(let subject, let from)?: origin = .mail(subject: subject, from: from)
+        case .meeting(let title)?: origin = .meeting(title: title)
+        case nil: origin = .mailbox
+        }
+        let name = MailAttachmentInfo.readableName(entry.name)
+        return MCPOutgoingAttachment(
+            file: MailOutgoingFile(name: name, contentType: entry.contentType.isEmpty ? MailOutgoingFile.contentType(forName: name) : entry.contentType, data: data),
+            origin: origin
+        )
+    }
+
+    private func diskAttachment(_ raw: String) async throws -> MCPOutgoingAttachment {
+        let url: URL
+        let data: Data
+        do {
+            (url, data) = try await MCPAttachmentPathPolicy.load(raw, home: homeDirectory)
+        } catch let refusal as MCPAttachmentPathPolicy.Refusal {
+            switch refusal {
+            case .notAbsolute:
+                throw ToolError(.attachmentRefused, "`path` must be an absolute path (/Users/…/file.pdf or ~/…): \(raw)")
+            case .missing:
+                throw ToolError(.notFound, "There is no file at \(raw).")
+            case .outsideHome:
+                throw ToolError(.attachmentRefused, "Only files in the user's home folder can be attached; \(raw) is outside it. Nothing was sent.")
+            case .hidden(let component):
+                throw ToolError(.attachmentRefused, "Files in hidden folders (\(component)) cannot be attached: they hold keys and settings. Nothing was sent.")
+            case .library:
+                throw ToolError(.attachmentRefused, "Files in ~/Library cannot be attached (cloud drives in ~/Library/CloudStorage and iCloud Drive can). Nothing was sent.")
+            case .notRegularFile:
+                throw ToolError(.attachmentRefused, "\(raw) is not a regular file (a folder, a package or an app). Attach a file; zip a folder first. Nothing was sent.")
+            case .tooLarge(let size):
+                throw ToolError(.tooLarge, "\(raw) is \(size) bytes; one email takes \(MailOutgoing.maxAttachmentBytes / 1024 / 1024) MB of attachments here.")
+            }
+        } catch let failure as MCPAttachmentPathPolicy.ReadFailure {
+            switch failure {
+            case .notPermitted:
+                throw ToolError(.attachmentRefused, "macOS did not let OWA Widget read \(raw). The user can allow it in System Settings → Privacy & Security → Files and Folders → OWA Widget. Nothing was sent.")
+            case .timedOut:
+                throw ToolError(.attachmentRefused, "Reading \(raw) took too long (macOS may be asking the user for access to the folder). Nothing was sent; try again once the user has answered.")
+            case .unreadable(let reason):
+                throw ToolError(.attachmentRefused, "OWA Widget could not read \(raw): \(reason). Nothing was sent.")
+            }
+        }
+        let name = url.lastPathComponent
+        return MCPOutgoingAttachment(
+            file: MailOutgoingFile(name: name, contentType: MailOutgoingFile.contentType(forName: name), data: data),
+            origin: .disk(path: url.path, folder: MCPAttachmentPathPolicy.displayFolder(of: url, home: homeDirectory))
+        )
     }
 
     // MARK: - set_mail_read
@@ -1970,8 +2214,8 @@ final class MCPMailTools {
 }
 
 extension MCPMailTools: MCPAttachmentNaming {
-    func meetingAttachmentsJSON(_ attachments: [MailAttachmentInfo], accountID: UUID) -> JSONValue {
-        attachmentsJSON(attachments, accountID: accountID, fromMeeting: true)
+    func meetingAttachmentsJSON(_ attachments: [MailAttachmentInfo], accountID: UUID, title: String) -> JSONValue {
+        attachmentsJSON(attachments, accountID: accountID, fromMeeting: true, source: .meeting(title: title))
     }
 
     /// Whether a tool call reads the mailbox, so that the client needs the user's consent to mail.

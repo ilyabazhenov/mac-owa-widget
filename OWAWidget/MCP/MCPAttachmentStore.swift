@@ -20,6 +20,13 @@ final class MCPAttachmentStore {
         /// Named by a meeting (`get_event_details`): part of the calendar, so downloading it needs
         /// no mail access. An email's attachment does.
         var fromMeeting = false
+        /// What named it, for prepare_mail's panel: "from the email …" / "from the meeting …".
+        var source: Source?
+    }
+
+    enum Source: Sendable, Equatable {
+        case mail(subject: String, from: String)
+        case meeting(title: String)
     }
 
     /// Bytes kept at most: one of the largest files (`OWAClient.mailAttachmentLimit`). A menu bar
@@ -53,6 +60,7 @@ final class MCPAttachmentStore {
         var entry = entry
         // A meeting's file stays one, whatever names it later.
         if entries[entry.id]?.fromMeeting == true { entry.fromMeeting = true }
+        if entry.source == nil { entry.source = entries[entry.id]?.source }
         entries[entry.id] = entry
     }
 

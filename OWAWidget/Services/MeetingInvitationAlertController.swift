@@ -45,6 +45,12 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
     /// The user hid a row: its invitations leave the badge. Closing the whole panel does not call
     /// this — the badge is what remembers the invitations once the panel is gone.
     var onHide: (([String]) -> Void)?
+    /// What else is on at the time of the given meetings (`CalendarService.conflictSummary`).
+    var conflictSummary: (([String]) -> MeetingConflictSummary?)?
+    /// Whether a cancelled row's meetings can be deleted (`CalendarService.canDeleteCancelled`).
+    var canDeleteCancelled: (([String]) -> Bool)?
+    /// Deletes a cancelled row's meetings, silently (`CalendarService.deleteCancelled`).
+    var onDeleteCancelled: (([String]) async -> CancelledDeletionResult)?
 
     private var panel: NSPanel?
     private var hostingView: InvitationFirstMouseHostingView<MeetingInvitationBannerView>?
@@ -106,7 +112,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
             // Leave a row alone while its answer is in flight: the optimistic update has already
             // flipped the event, and dropping the row here would swallow a failure message.
             // Likewise for a row showing how its answer went: it leaves on its own timer.
-            guard row.sendingAction == nil, row.result == nil else { return row }
+            guard row.sendingAction == nil, row.result == nil, !row.isDeleting else { return row }
             let alive = row.alert.eventIDs.contains { byID[$0] != nil }
             guard alive else { return nil }
             if row.alert.change == .invited {
@@ -185,6 +191,43 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
         }
     }
 
+    private func delete(_ row: MeetingInvitationRow) {
+        guard let index = rows.firstIndex(where: { $0.id == row.id }),
+              !rows[index].isDeleting, rows[index].result == nil, !rows[index].deleteBlocked,
+              let onDeleteCancelled
+        else { return }
+        rows[index].isDeleting = true
+        rows[index].errorMessage = nil
+        refreshPanel()
+        let rowID = row.id
+        let eventIDs = row.alert.eventIDs
+        Task { @MainActor in
+            let outcome = await onDeleteCancelled(eventIDs)
+            if let i = rows.firstIndex(where: { $0.id == rowID }) {
+                rows[i].isDeleting = false
+                if outcome.deleted > 0 && outcome.failure == nil {
+                    rows[i].result = MeetingInvitationRow.Result(text: localization.deletedText, isSilent: false)
+                    scheduleRemoval(of: rowID)
+                } else if let failure = outcome.failure {
+                    var text = String(format: localization.deleteFailedFormat, failure.message)
+                    if outcome.deleted > 0 {
+                        text = String(format: localization.deletedPartFormat, outcome.deleted, outcome.requested) + ". " + text
+                    }
+                    rows[i].errorMessage = text
+                    rows[i].deleteBlocked = failure.stopsRetries
+                } else {
+                    // Nothing left to delete: the meeting went somewhere else meanwhile.
+                    rows.remove(at: i)
+                }
+            }
+            if rows.isEmpty {
+                closePanel()
+            } else {
+                refreshPanel()
+            }
+        }
+    }
+
     private func scheduleRemoval(of rowID: String) {
         let lifetime = resultLifetime
         Task { @MainActor [weak self] in
@@ -228,7 +271,14 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
     // MARK: - Panel
 
     private func makeView() -> MeetingInvitationBannerView {
-        let visible = Array(rows.prefix(Self.visibleRowLimit))
+        let visible = rows.prefix(Self.visibleRowLimit).map { row in
+            var row = row
+            // A cancelled meeting takes no time; a moved one is checked at its new time, which is
+            // what the calendar holds now.
+            row.conflict = row.alert.change == .cancelled ? nil : conflictSummary?(row.alert.eventIDs)
+            row.canDelete = row.alert.change == .cancelled && (row.isDeleting || canDeleteCancelled?(row.alert.eventIDs) == true)
+            return row
+        }
         return MeetingInvitationBannerView(
             title: localization.title(for: rows.map(\.alert)),
             rows: visible,
@@ -239,6 +289,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
             onToggleNotify: { [weak self] row in self?.toggleNotify(row) },
             onOpen: { [weak self] row in self?.open(row) },
             onHide: { [weak self] row in self?.hide(row) },
+            onDelete: { [weak self] row in self?.delete(row) },
             onClose: { [weak self] in
                 #if DEBUG
                 DiagnosticLog.event("Invitation panel close tap")

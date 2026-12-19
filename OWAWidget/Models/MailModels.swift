@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 // Mail as the app sees it. Built from OWA JSON responses by `OWAMailParsers`; nothing here is
 // ever written to disk (see docs/superpowers/specs/2026-10-17-mail-design.md, "Писем на диске нет").
@@ -620,6 +621,50 @@ struct MailOutgoing: Sendable, Equatable {
     var send: Bool = true
     /// Pictures pasted into the text, in order: inline attachments referenced by `cid:`.
     var inlineImages: [MailInlineImage] = []
+    /// Files attached to the message, in order.
+    var attachments: [MailOutgoingFile] = []
+    /// For a forward: attachments of the original the user took off. Exchange copies every one
+    /// onto the forward's draft, with new ids, so they are matched by name, size and order.
+    var removedOriginalAttachments: [MailAttachmentInfo] = []
+
+    /// The user's server takes 50 MB per message, counted after base64 (×4/3): files and
+    /// pictures together get 36 MB, the rest is room for the text and the quoted history.
+    static let maxAttachmentBytes = 36 * 1024 * 1024
+
+    /// Files and pictures together, as they count against `maxAttachmentBytes`.
+    var attachmentBytes: Int {
+        inlineImages.reduce(0) { $0 + $1.data.count } + attachments.reduce(0) { $0 + $1.data.count }
+    }
+
+    /// Saved first and sent from the draft: a reply or a forward cannot carry attachments in
+    /// `CreateItem` itself.
+    var needsDraftFirst: Bool {
+        !inlineImages.isEmpty || !attachments.isEmpty || !removedOriginalAttachments.isEmpty
+    }
+}
+
+/// A file attached to an outgoing message.
+struct MailOutgoingFile: Sendable, Equatable, Identifiable {
+    let id: UUID
+    let name: String
+    let contentType: String
+    let data: Data
+
+    init(id: UUID = UUID(), name: String, contentType: String, data: Data) {
+        self.id = id
+        self.name = name
+        self.contentType = contentType
+        self.data = data
+    }
+
+    /// The type for a file name, `application/octet-stream` when unknown.
+    static func contentType(forName name: String) -> String {
+        let ext = (name as NSString).pathExtension
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext), let mime = type.preferredMIMEType else {
+            return "application/octet-stream"
+        }
+        return mime
+    }
 }
 
 /// A picture pasted into an outgoing message.
@@ -694,6 +739,9 @@ enum MailError: LocalizedError, Equatable {
     case blocked(String)
     case serverError(String)
     case tooLarge(Int)
+    /// The server refused the message as too big (HTTP 413, "Maximum request length exceeded",
+    /// `ErrorMessageSizeExceeded`).
+    case messageTooLarge
     /// The connection broke while Exchange had the send request: it may have gone out.
     case sendUncertain
     /// The server would not list every recipient of the draft, so it cannot be shown in full.
@@ -708,6 +756,7 @@ enum MailError: LocalizedError, Equatable {
         case .blocked(let reason): reason
         case .serverError(let code): "Exchange error: \(code)"
         case .tooLarge(let size): "The attachment is too large (\(size) bytes)"
+        case .messageTooLarge: "The email is larger than the server allows. Remove some attachments and try again."
         }
     }
 }

@@ -132,7 +132,7 @@ struct NextMeetingBannerView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { onSelect(event) }
-        .meetingCopyContextMenu(event, localization: localization)
+        .meetingCopyContextMenu(event, localization: localization, service: calendarService)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(a11yBannerLabel(event, now: now))
         .accessibilityHint(localization.tr("a11y.meeting.open.details.hint"))

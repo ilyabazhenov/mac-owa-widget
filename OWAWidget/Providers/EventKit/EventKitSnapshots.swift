@@ -70,6 +70,8 @@ struct EventKitEventSnapshot: Sendable, Hashable {
     let externalIdentifier: String?
     let calendarIdentifier: String
     let calendarTitle: String
+    /// `false` for a subscription or someone else's shared calendar.
+    let calendarAllowsModifications: Bool
     let title: String?
     let startDate: Date
     let endDate: Date
@@ -93,6 +95,7 @@ struct EventKitEventSnapshot: Sendable, Hashable {
         externalIdentifier: String? = nil,
         calendarIdentifier: String,
         calendarTitle: String = "",
+        calendarAllowsModifications: Bool = true,
         title: String?,
         startDate: Date,
         endDate: Date,
@@ -110,6 +113,7 @@ struct EventKitEventSnapshot: Sendable, Hashable {
         self.externalIdentifier = externalIdentifier
         self.calendarIdentifier = calendarIdentifier
         self.calendarTitle = calendarTitle
+        self.calendarAllowsModifications = calendarAllowsModifications
         self.title = title
         self.startDate = startDate
         self.endDate = endDate

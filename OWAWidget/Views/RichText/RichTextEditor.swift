@@ -79,6 +79,9 @@ struct RichTextEditor: NSViewRepresentable {
     let controller: RichTextEditorController
     /// The editor took focus (a click into it).
     var onFocus: () -> Void = {}
+    /// Files dropped or pasted that are not pictures: a mail's attachments. `nil` in a meeting's
+    /// agenda, which has none.
+    var onFiles: (([URL]) -> Void)?
 
     static let font = NSFont.systemFont(ofSize: 13)
 
@@ -89,6 +92,9 @@ struct RichTextEditor: NSViewRepresentable {
         let textView = RichTextView(usingTextLayoutManager: false)
         textView.delegate = context.coordinator
         textView.onFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.onFocus() }
+        if onFiles != nil {
+            textView.onFiles = { [weak coordinator = context.coordinator] urls in coordinator?.parent.onFiles?(urls) }
+        }
         textView.allowsImages = allowsImages
         textView.baseFont = Self.font
         textView.isRichText = true

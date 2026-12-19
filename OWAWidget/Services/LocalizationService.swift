@@ -139,7 +139,7 @@ final class LocalizationService: ObservableObject {
     }
 
     var invitationLocalization: MeetingInvitationLocalization {
-        MeetingInvitationLocalization(
+        var strings = MeetingInvitationLocalization(
             localeIdentifier: effectiveLanguageCode,
             titleSingle: tr("invitations.panel.title.single"),
             titleMultipleFormat: tr("invitations.panel.title.multiple"),
@@ -172,6 +172,20 @@ final class LocalizationService: ObservableObject {
             doneSent: tr("meeting.reply.done.sent"),
             doneSilent: tr("meeting.reply.done.silent")
         )
+        strings.conflictFree = tr("invitations.conflict.free")
+        strings.conflictSeriesFreeFormat = tr("invitations.conflict.series.free")
+        strings.conflictSingleFormat = tr("invitations.conflict.single")
+        strings.conflictTentativeFormat = tr("invitations.conflict.tentative")
+        strings.conflictMultipleFormat = tr("invitations.conflict.multiple")
+        strings.conflictMoreFormat = tr("invitations.conflict.more")
+        strings.conflictSeriesFormat = tr("invitations.conflict.series")
+        strings.deleteTitle = tr("meeting.cancelled.delete")
+        strings.deletingTitle = tr("meeting.cancelled.deleting")
+        strings.retryTitle = tr("meeting.cancelled.retry")
+        strings.deletedText = tr("meeting.cancelled.deleted")
+        strings.deletedPartFormat = tr("meeting.cancelled.deleted.part")
+        strings.deleteFailedFormat = tr("meeting.cancelled.delete.failed")
+        return strings
     }
 
     func syncStatusText(_ status: SyncStatus, relativeTo now: Date = Date()) -> String {

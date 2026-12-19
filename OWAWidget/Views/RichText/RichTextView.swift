@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// What the toolbar shows for the selection.
 struct RichTextFormatState: Equatable {
@@ -12,6 +13,8 @@ struct RichTextFormatState: Equatable {
 /// that keep the formatting worth sending and drop the rest.
 final class RichTextView: NSTextView {
     var onFocus: () -> Void = {}
+    /// Files dropped or pasted that are not pictures; `nil` inserts them as the text view would.
+    var onFiles: (([URL]) -> Void)?
     var onStateChange: (RichTextFormatState) -> Void = { _ in }
     /// ⌘K: the editor asks for the address.
     var onLinkRequest: () -> Void = {}
@@ -498,6 +501,7 @@ final class RichTextView: NSTextView {
     // MARK: - Pasting
 
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if let onFiles, attachFiles(from: pboard, to: onFiles) { return true }
         if let content = pastedContent(from: pboard) {
             insertPasted(content)
             return true
@@ -507,6 +511,25 @@ final class RichTextView: NSTextView {
             return true
         }
         return false
+    }
+
+    /// Files dropped or pasted that are not pictures go to `onFiles` (a mail's attachments);
+    /// pictures among them still go into the text. `false` when there were none.
+    private func attachFiles(from pboard: NSPasteboard, to onFiles: ([URL]) -> Void) -> Bool {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        guard let urls = pboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty else { return false }
+        func isPicture(_ url: URL) -> Bool {
+            allowsImages && (UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false)
+        }
+        let others = urls.filter { !isPicture($0) }
+        guard !others.isEmpty else { return false }
+        onFiles(others)
+        let pictures = urls.filter(isPicture).compactMap { url -> MailInlineImage? in
+            guard let type = UTType(filenameExtension: url.pathExtension), let data = try? Data(contentsOf: url) else { return nil }
+            return MailPastedImages.image(data: data, type: type, baseName: url.deletingPathExtension().lastPathComponent)
+        }
+        if !pictures.isEmpty { insertPasted(self.pictures(pictures)) }
+        return true
     }
 
     /// Pictures, or rich text with its formatting reduced to what is sent; `nil` for plain text.

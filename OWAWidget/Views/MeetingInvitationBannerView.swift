@@ -40,6 +40,30 @@ struct MeetingInvitationLocalization: Sendable, Equatable {
     let doneSeries: String
     let doneSent: String
     let doneSilent: String
+    // What else is on at the meeting's time (`MeetingConflictSummary`). Counts sit in brackets or
+    // after a colon so no noun has to agree with a number.
+    var conflictFree = "Free, no overlaps"
+    /// `%d` = loaded occurrences.
+    var conflictSeriesFreeFormat = "Free in all occurrences (%d)"
+    /// `%1$@` = hours, `%2$@` = title.
+    var conflictSingleFormat = "Overlaps: %1$@ %2$@"
+    /// `%1$@` = hours, `%2$@` = title.
+    var conflictTentativeFormat = "Overlaps a tentative meeting: %1$@ %2$@"
+    /// `%1$d` = how many, `%2$@` = titles.
+    var conflictMultipleFormat = "Overlaps meetings (%1$d): %2$@"
+    /// `%d` = titles not named.
+    var conflictMoreFormat = "and %d more"
+    /// `%1$d` = clashing, `%2$d` = loaded occurrences, `%3$@` = days.
+    var conflictSeriesFormat = "Overlaps in occurrences: %1$d of %2$d — %3$@"
+    // "Delete from calendar" on a cancelled row.
+    var deleteTitle = "Delete from calendar"
+    var deletingTitle = "Deleting…"
+    var retryTitle = "Retry"
+    var deletedText = "Deleted from the calendar; the meeting is in Deleted Items in mail"
+    /// `%1$d` = deleted, `%2$d` = asked for.
+    var deletedPartFormat = "Deleted %1$d of %2$d"
+    /// `%@` = the reason.
+    var deleteFailedFormat = "Could not delete: %@"
 
     static let english = MeetingInvitationLocalization(
         localeIdentifier: "en",
@@ -137,6 +161,36 @@ struct MeetingInvitationLocalization: Sendable, Equatable {
         return line + "\n" + String(format: previousTimeFormat, previous)
     }
 
+    func conflictLine(_ summary: MeetingConflictSummary, calendar: Calendar = AppTimeZone.calendar) -> String {
+        let locale = Locale(identifier: localeIdentifier)
+        let time = DateFormatter()
+        time.locale = locale
+        time.timeZone = calendar.timeZone
+        time.dateStyle = .none
+        time.timeStyle = .short
+        switch summary {
+        case .free:
+            return conflictFree
+        case .seriesFree(let total):
+            return String(format: conflictSeriesFreeFormat, total)
+        case .single(let title, let start, let end, let tentative):
+            let hours = "\(time.string(from: start))–\(time.string(from: end))"
+            return String(format: tentative ? conflictTentativeFormat : conflictSingleFormat, hours, title)
+        case .multiple(let count, let titles):
+            var named = titles.joined(separator: ", ")
+            if count > titles.count { named += " " + String(format: conflictMoreFormat, count - titles.count) }
+            return String(format: conflictMultipleFormat, count, named)
+        case .series(let conflicting, let total, let days):
+            let day = DateFormatter()
+            day.locale = locale
+            day.timeZone = calendar.timeZone
+            day.setLocalizedDateFormatFromTemplate("EEEdMMM")
+            var named = days.map { day.string(from: $0) }.joined(separator: ", ")
+            if conflicting > days.count { named += " " + String(format: conflictMoreFormat, conflicting - days.count) }
+            return String(format: conflictSeriesFormat, conflicting, total, named)
+        }
+    }
+
     func title(for alerts: [MeetingInvitationAlert]) -> String {
         let allInvitations = alerts.allSatisfy { $0.change == .invited }
         guard allInvitations else { return titleUpdates }
@@ -162,6 +216,14 @@ struct MeetingInvitationRow: Identifiable, Equatable {
     /// The bell: whether the answer from this row emails the organizer.
     var notifyOrganizer = true
     var result: Result?
+    /// What else is on at the meeting's time; worked out each time the panel is drawn.
+    var conflict: MeetingConflictSummary?
+    /// A cancelled row offers "Delete from calendar"; worked out each time the panel is drawn.
+    var canDelete = false
+    var isDeleting = false
+    /// The last deletion failed on a rejected password or an untrusted certificate: no "Retry",
+    /// each attempt brings an AD lockout closer.
+    var deleteBlocked = false
 
     var id: String { alert.id }
 }
@@ -177,6 +239,7 @@ struct MeetingInvitationBannerView: View {
     let onToggleNotify: (MeetingInvitationRow) -> Void
     let onOpen: (MeetingInvitationRow) -> Void
     let onHide: (MeetingInvitationRow) -> Void
+    var onDelete: (MeetingInvitationRow) -> Void = { _ in }
     let onClose: () -> Void
 
     private let accentColor = Color.accentColor
@@ -290,6 +353,15 @@ struct MeetingInvitationBannerView: View {
                     openButton(row)
                 }
 
+                if let conflict = row.conflict {
+                    conflictLabel(conflict)
+                }
+
+                if row.canDelete, !row.deleteBlocked {
+                    deleteButton(row)
+                        .padding(.top, 2)
+                }
+
                 if row.canRespond {
                     HStack(spacing: 6) {
                         responseButton(row, .accept, localization.acceptTitle, "checkmark", .green)
@@ -322,6 +394,25 @@ struct MeetingInvitationBannerView: View {
         .padding(.vertical, 8)
     }
 
+    private func conflictLabel(_ conflict: MeetingConflictSummary) -> some View {
+        let color: Color = conflict.hasConflicts ? .orange : .green
+        let symbol: String
+        switch conflict {
+        case .free, .seriesFree: symbol = "checkmark"
+        case .single(_, _, _, true): symbol = "questionmark.circle"
+        default: symbol = "rectangle.on.rectangle"
+        }
+        return Label {
+            Text(localization.conflictLine(conflict))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: symbol).font(.app(.micro, weight: .semibold))
+        }
+        .font(.app(.footnote))
+        .foregroundStyle(color)
+    }
+
     /// Whether the answer emails the organizer. Off is tinted orange so a silent answer is never
     /// sent by accident.
     private func bellButton(_ row: MeetingInvitationRow) -> some View {
@@ -347,6 +438,38 @@ struct MeetingInvitationBannerView: View {
         .disabled(row.sendingAction != nil)
         .help(help)
         .accessibilityLabel(help)
+    }
+
+    private func deleteButton(_ row: MeetingInvitationRow) -> some View {
+        let title = row.isDeleting ? localization.deletingTitle
+            : row.errorMessage == nil ? localization.deleteTitle : localization.retryTitle
+        return Button { onDelete(row) } label: {
+            HStack(spacing: 3) {
+                if row.isDeleting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 9, height: 9)
+                } else {
+                    Image(systemName: "trash")
+                        .font(.app(.micro, weight: .semibold))
+                }
+                Text(title)
+                    .font(.app(.footnote))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(row.isDeleting ? Color.secondary : Color.red)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(row.isDeleting)
+        .accessibilityLabel(title)
     }
 
     private func openButton(_ row: MeetingInvitationRow) -> some View {

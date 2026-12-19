@@ -262,4 +262,65 @@ final class MailComposeTests: XCTestCase {
         XCTAssertNil(MailComposeRequest.mailto(try XCTUnwrap(URL(string: "https://corp.ru"))))
         XCTAssertEqual(MailComposeRequest.mailto(try XCTUnwrap(URL(string: "mailto:?subject=Hi")))?.to, [])
     }
+
+    // MARK: - Attachments
+
+    private func temporaryFile(_ name: String, bytes: Int) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("MailComposeTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent(name)
+        try Data(repeating: 7, count: bytes).write(to: url)
+        return url
+    }
+
+    func testAttachedFilesGoWithTheEmail() async throws {
+        let model = MailComposeModel(request: MailComposeRequest(kind: .new, original: nil, to: ["g.miller@example.com"], cc: [], subject: "s", body: ""), service: service)
+        let pdf = try temporaryFile("report.pdf", bytes: 2048)
+        let folder = pdf.deletingLastPathComponent()
+        model.addFiles([pdf, folder])
+        for _ in 0..<50 where model.attachments.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.attachments.map(\.file.name), ["report.pdf"])
+        XCTAssertEqual(model.attachments.first?.file.contentType, "application/pdf")
+        XCTAssertEqual(model.unreadableFiles, [folder.lastPathComponent], "a folder is not a file")
+        let outgoing = model.outgoing(send: true)
+        XCTAssertEqual(outgoing.attachments.count, 1)
+        XCTAssertTrue(outgoing.needsDraftFirst)
+        XCTAssertTrue(model.canSend)
+        model.removeAttachment(model.attachments[0].id)
+        XCTAssertTrue(model.outgoing(send: true).attachments.isEmpty)
+    }
+
+    func testForwardCanDropTheOriginalsFiles() {
+        let base = original()
+        let files = [
+            MailAttachmentInfo(id: "a1", name: "scan.pdf", contentType: "application/pdf", size: 10, isInline: false, contentID: nil, isItemAttachment: false),
+            MailAttachmentInfo(id: "a2", name: "notes.txt", contentType: "text/plain", size: 20, isInline: false, contentID: nil, isItemAttachment: false),
+        ]
+        let withFiles = MailMessage(
+            ref: base.ref, conversationID: base.conversationID, parentFolderID: base.parentFolderID, kind: .note,
+            subject: base.subject, from: base.from, to: base.to, cc: base.cc, bcc: [], hiddenRecipientCount: 0,
+            received: Date(), sent: Date(), isRead: true, isDraft: false, importance: .normal, bodyHTML: "<p>x</p>", preview: "x",
+            attachments: files, categories: [], isFlagged: false, actions: [], meeting: nil, internetMessageID: nil
+        )
+        let model = MailComposeModel(request: MailComposeDraftBuilder.request(.forward, from: withFiles, ownAddress: nil), service: service)
+        XCTAssertEqual(model.attachmentCount, 2)
+        XCTAssertEqual(model.attachmentBytes, 30)
+        model.removeOriginal("a1")
+        XCTAssertEqual(model.outgoing(send: true).removedOriginalAttachments.map(\.id), ["a1"])
+        XCTAssertEqual(model.attachmentBytes, 20)
+        model.restoreOriginal("a1")
+        XCTAssertTrue(model.outgoing(send: true).removedOriginalAttachments.isEmpty)
+    }
+
+    func testTooMuchToAttachBlocksSending() {
+        let big = MailComposeAttachment(
+            file: MailOutgoingFile(name: "huge.bin", contentType: "application/octet-stream", data: Data(count: MailOutgoing.maxAttachmentBytes + 1)),
+            url: nil
+        )
+        let model = MailComposeModel(request: MailComposeRequest(kind: .new, original: nil, to: ["g.miller@example.com"], cc: [], subject: "s", body: ""), service: service)
+        model.attachForTests([big])
+        XCTAssertTrue(model.attachmentsTooLarge)
+        XCTAssertFalse(model.canSend)
+    }
 }

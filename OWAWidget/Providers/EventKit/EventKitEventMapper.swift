@@ -51,7 +51,8 @@ struct EventKitEventMapper: Sendable {
             // here makes `CalendarService.loadDetails` serve them straight from cache.
             detailedAttendees: attendees,
             fullBody: body,
-            fullBodyHTML: nil
+            fullBodyHTML: nil,
+            isReadOnlyCalendar: !snapshot.calendarAllowsModifications
         )
     }
 

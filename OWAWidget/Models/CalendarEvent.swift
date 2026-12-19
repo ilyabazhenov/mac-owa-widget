@@ -91,6 +91,10 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
     /// Lazily loaded with the details. `nil` = not known yet, also for details cached on disk by
     /// a version that did not read attachments; `[]` = none.
     let detailedAttachments: [MailAttachmentInfo]?
+    /// A calendar the user cannot write to (a subscription, someone else's shared calendar) —
+    /// known only for calendars macOS syncs. Its entries do not make the user busy, so they do not
+    /// count as conflicts.
+    let isReadOnlyCalendar: Bool
 
     init(
         id: String,
@@ -119,7 +123,8 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         fullBody: String? = nil,
         fullBodyHTML: String? = nil,
         hasAttachments: Bool = false,
-        detailedAttachments: [MailAttachmentInfo]? = nil
+        detailedAttachments: [MailAttachmentInfo]? = nil,
+        isReadOnlyCalendar: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -148,6 +153,7 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         self.fullBodyHTML = fullBodyHTML
         self.hasAttachments = hasAttachments
         self.detailedAttachments = detailedAttachments
+        self.isReadOnlyCalendar = isReadOnlyCalendar
     }
 
     init(from decoder: Decoder) throws {
@@ -179,6 +185,7 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         fullBodyHTML = nil
         hasAttachments = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) ?? false
         detailedAttachments = try c.decodeIfPresent([MailAttachmentInfo].self, forKey: .detailedAttachments)
+        isReadOnlyCalendar = try c.decodeIfPresent(Bool.self, forKey: .isReadOnlyCalendar) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -209,6 +216,7 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         try c.encodeIfPresent(fullBody, forKey: .fullBody)
         try c.encode(hasAttachments, forKey: .hasAttachments)
         try c.encodeIfPresent(detailedAttachments, forKey: .detailedAttachments)
+        if isReadOnlyCalendar { try c.encode(isReadOnlyCalendar, forKey: .isReadOnlyCalendar) }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -216,7 +224,7 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         case isAllDay, organizer, attendees, accountID
         case isCancelled, isOrganizer, categories, categoryColors, responseType, changeKey, instanceKey
         case icalUID, seriesID, isRecurring
-        case detailedAttendees, fullBody, hasAttachments, detailedAttachments
+        case detailedAttendees, fullBody, hasAttachments, detailedAttachments, isReadOnlyCalendar
     }
 
     func withResponseType(_ type: MeetingResponseType) -> CalendarEvent {
@@ -230,7 +238,8 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
             instanceKey: instanceKey, icalUID: icalUID, seriesID: seriesID, isRecurring: isRecurring,
             detailedAttendees: detailedAttendees,
             fullBody: fullBody, fullBodyHTML: fullBodyHTML,
-            hasAttachments: hasAttachments, detailedAttachments: detailedAttachments
+            hasAttachments: hasAttachments, detailedAttachments: detailedAttachments,
+            isReadOnlyCalendar: isReadOnlyCalendar
         )
     }
 
@@ -251,7 +260,8 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
             hasAttachments: hasAttachments,
             // Loaded is loaded: a calendar that tells nothing of attachments is not asked again,
             // unless it flagged the meeting and the list is what is missing.
-            detailedAttachments: details.attachments ?? detailedAttachments ?? (hasAttachments ? nil : [])
+            detailedAttachments: details.attachments ?? detailedAttachments ?? (hasAttachments ? nil : []),
+            isReadOnlyCalendar: isReadOnlyCalendar
         )
     }
 
@@ -292,6 +302,18 @@ struct CalendarEvent: Identifiable, Sendable, Hashable, Codable {
         if isCancelled { return true }
         let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return normalized.hasPrefix("отменено:") || normalized.hasPrefix("cancelled:") || normalized.hasPrefix("canceled:")
+    }
+
+    /// Accept / Tentative / Decline apply: an invitation the user received (not one they organise)
+    /// from a calendar that takes answers (`changeKey`), and not cancelled — Exchange refuses any
+    /// answer to a cancelled meeting with `ErrorCalendarIsCancelledForAccept`.
+    ///
+    /// Only Exchange's flag counts here, not the "Cancelled:" subject `isEffectivelyCancelled` also
+    /// reads: that guess is fine for striking a title through, but a live meeting named "Cancelled:
+    /// order review" would never be answerable. A flag that has not synced yet is caught by
+    /// Exchange's own refusal (`CalendarProviderError.meetingCancelled`).
+    var acceptsResponse: Bool {
+        !isOrganizer && responseType != .organizer && changeKey != nil && !isCancelled
     }
 
     /// URL used for Join/Copy actions; cancelled meetings hide actions even if a URL remains cached.

@@ -30,6 +30,10 @@ struct MCPSettings: Codable, Equatable, Sendable {
     /// data and another way in for text written by strangers than the messages themselves. An
     /// email's attachments still need `mailRead`; a meeting's are part of the calendar and do not.
     var mailAttachments = false
+    /// Off by default: files from the Mac in `prepare_mail` (`attachments` with a `path`). An
+    /// assistant talked into it by an email could send a private file out; the confirmation panel
+    /// shows each file and lets the user open it first. Needs `mailRead` and `mailSend`.
+    var mailAttachFiles = false
     /// Off by default and separate from `createMeetings`: cancelling tells every attendee.
     var cancelMeetings = false
     /// Off by default: answering invitations (`respond_to_meeting`), each answer confirmed in a panel.
@@ -38,7 +42,7 @@ struct MCPSettings: Codable, Equatable, Sendable {
 
 extension MCPSettings {
     private enum CodingKeys: String, CodingKey {
-        case serverEnabled, createMeetings, askNewClients, mailRead, mailSend, mailOrganize, mailArrange, mailAttachments, cancelMeetings, respondMeetings
+        case serverEnabled, createMeetings, askNewClients, mailRead, mailSend, mailOrganize, mailArrange, mailAttachments, mailAttachFiles, cancelMeetings, respondMeetings
     }
 
     /// Settings saved before a switch existed lack its key: it takes its default (off).
@@ -52,6 +56,7 @@ extension MCPSettings {
         mailOrganize = try container.decodeIfPresent(Bool.self, forKey: .mailOrganize) ?? false
         mailArrange = try container.decodeIfPresent(Bool.self, forKey: .mailArrange) ?? false
         mailAttachments = try container.decodeIfPresent(Bool.self, forKey: .mailAttachments) ?? false
+        mailAttachFiles = try container.decodeIfPresent(Bool.self, forKey: .mailAttachFiles) ?? false
         cancelMeetings = try container.decodeIfPresent(Bool.self, forKey: .cancelMeetings) ?? false
         respondMeetings = try container.decodeIfPresent(Bool.self, forKey: .respondMeetings) ?? false
     }
@@ -73,6 +78,7 @@ extension MCPSettings {
         case .markMail: mailRead && mailOrganize
         case .arrangeMail: mailRead && mailArrange
         case .downloadAttachments: mailAttachments
+        case .attachFiles: mailRead && mailSend && mailAttachFiles
         }
     }
 

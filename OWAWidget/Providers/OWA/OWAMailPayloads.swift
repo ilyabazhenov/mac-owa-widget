@@ -557,6 +557,82 @@ enum OWAMailPayloads {
 
     /// Pictures pasted into the text, attached to a saved draft as inline files its body refers
     /// to by `cid:`. A reply or a forward cannot carry attachments in `CreateItem` itself.
+    /// Stands for a file's base64 in a request body until the bytes are put in as they are:
+    /// escaping 48 MB of base64 character by character (`OWAClient.serializeJSONTypeFirst`)
+    /// would take seconds and several copies. Base64 needs no escaping in JSON or XML.
+    static let attachmentContentMarker = "OWAWIDGET-ATTACHMENT-CONTENT-7c1e4b"
+
+    /// A name or a type without the marker: the bytes go where the marker first stands, and a
+    /// file named after it would get them in its name.
+    static func withoutContentMarker(_ text: String) -> String {
+        text.replacingOccurrences(of: attachmentContentMarker, with: "_", options: .caseInsensitive)
+    }
+
+    /// One attached file (not inline), its content left as `attachmentContentMarker`.
+    static func createFileAttachmentJSON(parent ref: MailItemRef, file: MailOutgoingFile, timeZoneID: String) -> [String: Any] {
+        [
+            "__type": "CreateAttachmentJsonRequest:#Exchange",
+            "Header": header(version: sendingVersion, timeZoneID: timeZoneID),
+            "Body": [
+                "__type": "CreateAttachmentRequest:#Exchange",
+                "ParentItemId": itemID(ref),
+                "Attachments": [[
+                    "__type": "FileAttachment:#Exchange",
+                    "Name": withoutContentMarker(file.name),
+                    "ContentType": withoutContentMarker(file.contentType),
+                    "IsInline": false,
+                    "Content": attachmentContentMarker,
+                ] as [String: Any]],
+            ] as [String: Any],
+        ]
+    }
+
+    static func createFileAttachmentSOAP(parent ref: MailItemRef, file: MailOutgoingFile) -> String {
+        let escape = OWACreateCalendarEventPayload.escapeXML
+        return soapEnvelope("""
+            <m:CreateAttachment>
+              <m:ParentItemId Id="\(escape(ref.id))"\(ref.changeKey.map { " ChangeKey=\"" + escape($0) + "\"" } ?? "")/>
+              <m:Attachments><t:FileAttachment><t:Name>\(escape(withoutContentMarker(file.name)))</t:Name><t:ContentType>\(escape(withoutContentMarker(file.contentType)))</t:ContentType><t:IsInline>false</t:IsInline><t:Content>\(attachmentContentMarker)</t:Content></t:FileAttachment></m:Attachments>
+            </m:CreateAttachment>
+        """)
+    }
+
+    /// Takes attachments off a draft (a forward's copies of the original's files).
+    static func deleteAttachmentsJSON(_ ids: [String], timeZoneID: String) -> [String: Any] {
+        [
+            "__type": "DeleteAttachmentJsonRequest:#Exchange",
+            "Header": header(version: sendingVersion, timeZoneID: timeZoneID),
+            "Body": [
+                "__type": "DeleteAttachmentRequest:#Exchange",
+                "AttachmentIds": ids.map { ["__type": "AttachmentId:#Exchange", "Id": $0] },
+            ] as [String: Any],
+        ]
+    }
+
+    static func deleteAttachmentsSOAP(_ ids: [String]) -> String {
+        let items = ids.map { #"<t:AttachmentId Id="\#(OWACreateCalendarEventPayload.escapeXML($0))"/>"# }.joined()
+        return soapEnvelope("""
+            <m:DeleteAttachment>
+              <m:AttachmentIds>\(items)</m:AttachmentIds>
+            </m:DeleteAttachment>
+        """)
+    }
+
+    /// The draft's attachments that stand for the ones the user removed: by name and size, in
+    /// order, so two files with one name are told apart by where they are.
+    static func matchingAttachments(_ removed: [MailAttachmentInfo], in draft: [MailAttachmentInfo]) -> [String] {
+        var pool = draft.filter { !$0.isInline }
+        var ids: [String] = []
+        for original in removed {
+            let index = pool.firstIndex { $0.name == original.name && $0.size == original.size }
+                ?? pool.firstIndex { $0.name == original.name }
+            guard let index else { continue }
+            ids.append(pool[index].id)
+            pool.remove(at: index)
+        }
+        return ids
+    }
+
     static func createInlineAttachmentsSOAP(parent ref: MailItemRef, images: [MailInlineImage]) -> String {
         let files = images.map { image in
             "<t:FileAttachment><t:Name>\(OWACreateCalendarEventPayload.escapeXML(image.name))</t:Name>"

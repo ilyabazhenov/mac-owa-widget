@@ -27,12 +27,18 @@ protocol CalendarProvider: Actor {
         optionalAttendees: [ResolvedAttendee]
     ) async throws
     func removeMeeting(_ event: CalendarEvent, mode: MeetingRemovalMode, message: String) async throws
+    /// Deletes the whole series of a cancelled occurrence, silently, if the series itself is
+    /// cancelled. `false` when it is not (or the calendar cannot tell): then delete only the
+    /// occurrences at hand.
+    func deleteCancelledSeries(of occurrence: CalendarEvent) async throws -> Bool
 }
 
 extension CalendarProvider {
     func removeMeeting(_ event: CalendarEvent, mode: MeetingRemovalMode, message: String) async throws {
         throw CalendarProviderError.notSupported
     }
+
+    func deleteCancelledSeries(of occurrence: CalendarEvent) async throws -> Bool { false }
 
     func respondToMeeting(_ event: CalendarEvent, action: MeetingResponseAction) async throws {
         throw CalendarProviderError.notSupported

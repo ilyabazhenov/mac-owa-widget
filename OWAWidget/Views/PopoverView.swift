@@ -478,7 +478,8 @@ struct PopoverView: View {
                     groups: popoverInvitations,
                     horizontalPadding: contentHorizontalPadding,
                     onSelect: focus(on:),
-                    onDismiss: { service.dismissInvitations(eventIDs: $0.events.map(\.id)) }
+                    onDismiss: { service.dismissInvitations(eventIDs: $0.events.map(\.id)) },
+                    conflictSummary: { service.conflictSummary(for: $0.events.map(\.id)) }
                 )
                 Divider()
             }

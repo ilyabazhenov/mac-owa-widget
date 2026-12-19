@@ -56,8 +56,12 @@ enum MCPErrorCode: String, CaseIterable, Sendable {
     /// The request went out but Exchange did not confirm it: it may have taken effect. Check
     /// before retrying.
     case unconfirmed
-    /// `get_mail_attachment`: the file is larger than OWA Widget downloads (25 MB).
+    /// `get_mail_attachment`: the file is larger than OWA Widget downloads (150 MB).
+    /// `prepare_mail`: the attachments are more than one email takes, or the server refused it.
     case tooLarge = "too_large"
+    /// `prepare_mail`: a file that may not be attached — a path outside the allowed folders, not
+    /// a regular file, unreadable, or an attached message.
+    case attachmentRefused = "attachment_refused"
 }
 
 /// A tool setting a `setting_disabled` refusal points at. `get_status` and `get_changes` report
@@ -71,6 +75,7 @@ enum MCPSettingID: String, Sendable, CaseIterable {
     case markMail = "mark_mail"
     case arrangeMail = "arrange_mail"
     case downloadAttachments = "download_attachments"
+    case attachFiles = "attach_files"
 
     var localizationKey: String {
         switch self {
@@ -82,6 +87,7 @@ enum MCPSettingID: String, Sendable, CaseIterable {
         case .markMail: "mcp.mail.organize"
         case .arrangeMail: "mcp.mail.arrange"
         case .downloadAttachments: "mcp.mail.attachments"
+        case .attachFiles: "mcp.mail.attachFiles"
         }
     }
 
@@ -148,6 +154,7 @@ struct MCPToolError: Error, Equatable, Sendable {
             case .notSupported: return .notSupported
             case .blocked: return .authFailed
             case .sendUncertain: return .unconfirmed
+            case .messageTooLarge: return .tooLarge
             case .serverError, .tooLarge, .recipientsUnverified: return .exchangeError
             }
         }
@@ -211,7 +218,7 @@ enum MCPToolErrorCodes {
         case "cancel_meeting":
             codes = gate + [.settingDisabled, .invalidArgument, .notFound, .notSupported, .pastEvent] + panel
                 + [.stale, .authFailed, .trustRequired, .offline, .exchangeError, .unconfirmed]
-        case "prepare_mail": codes = mailRead + [.settingDisabled] + panel + [.unconfirmed]
+        case "prepare_mail": codes = mailRead + [.settingDisabled, .notFound, .attachmentRefused, .tooLarge] + panel + [.unconfirmed]
         case "set_mail_read", "set_mail_flag": codes = mailRead + [.settingDisabled]
         case "move_mail": codes = mailRead + [.settingDisabled, .forbiddenFolder, .noArchiveFolder]
         case "get_mail_attachment": codes = mailRead + [.settingDisabled, .tooLarge]
