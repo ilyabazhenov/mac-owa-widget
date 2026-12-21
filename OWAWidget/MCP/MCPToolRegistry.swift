@@ -5,6 +5,7 @@ import Foundation
 enum MCPToolRegistry {
     static let instructions = """
     OWA Widget gives access to the user's calendar (Microsoft Exchange and calendars synced to macOS). Everything is read-only except `create_meeting`, `cancel_meeting` and `respond_to_meeting`, which the user approves in OWA Widget's own window.
+    - Workflow guides (skills/list or resources/read): skill://owa-calendar/SKILL.md for scheduling, skill://owa-mail/SKILL.md for mail search, skill://owa-compose/SKILL.md for replies and attachments. A guide never grants access to a tool.
     - Who the user is (their address, name and sign-in login for each account) is in `get_status`.
     - The app keeps its sync window in memory: from 7 days ago to 30 days ahead. `get_status` returns the exact `coverage` and `data_as_of`; if `sync_state` is not `ok`, tell the user the data may be stale. list_events, get_schedule_stats, find_events_with_person and match_event also read further — up to a year back and a year ahead — by loading that period from the calendar: at most \(onDemandDays) days beyond `coverage` per call (then `range.note` says so; ask again for the rest). Such answers carry `range.outside_sync_window: true`; with `unavailable_accounts`, some calendars could not be read there.
     - Times are ISO 8601 with the offset of the user's display time zone (`timezone`). Bare dates (YYYY-MM-DD) in arguments mean days in that zone. Use `now` from any response as the current time.
