@@ -376,6 +376,7 @@ struct MailMessage: Identifiable, Hashable, Sendable {
     /// owner's behalf, or an attendee forwarding the organizer's invitation. OWA shows it as
     /// "Sender on behalf of From".
     var sender: MailAddress? = nil
+    var bodyFormat: MailBodyFormat? = nil
 
     var visibleAttachments: [MailAttachmentInfo] { attachments.filter { !$0.isInline } }
 
@@ -386,7 +387,7 @@ struct MailMessage: Identifiable, Hashable, Sendable {
             received: received, sent: sent, isRead: isRead ?? self.isRead, isDraft: isDraft, importance: importance,
             bodyHTML: bodyHTML, preview: preview, attachments: attachments, categories: categories ?? self.categories,
             isFlagged: isFlagged ?? self.isFlagged, actions: actions, meeting: meeting, internetMessageID: internetMessageID,
-            sender: sender
+            sender: sender, bodyFormat: bodyFormat
         )
     }
 }
@@ -613,13 +614,23 @@ struct MailOutgoing: Sendable, Equatable {
     var to: [String]
     var cc: [String]
     var subject: String
-    /// The text typed by the user, sent as HTML (`RichTextHTML`). Each U+FFFC marks where the
+    /// The text typed by the user. In HTML each U+FFFC marks where the
     /// next of `inlineImages` goes, as in the editor's text.
     var body: RichText
+    var formattedBody: MCPMailHTML? = nil
+    var bodyFormat: MailBodyFormat = .html
+    var signature: MCPMailHTML? = nil
     /// `false` keeps it in Drafts instead of sending.
     var send: Bool = true
     /// Pictures pasted into the text, in order: inline attachments referenced by `cid:`.
     var inlineImages: [MailInlineImage] = []
+    var files: [MailOutgoingFile] = []
+}
+
+struct MailOutgoingFile: Equatable, Sendable {
+    let name: String
+    let contentType: String
+    let data: Data
 }
 
 /// A picture pasted into an outgoing message.

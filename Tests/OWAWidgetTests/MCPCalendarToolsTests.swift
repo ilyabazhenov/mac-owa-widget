@@ -2008,13 +2008,13 @@ final class MCPCalendarToolsTests: XCTestCase {
     }
 
     func testStatusReportsEverySwitchWhenAllAreOn() async {
-        let all = MCPSettings(serverEnabled: true, createMeetings: true, mailRead: true, mailSend: true, mailOrganize: true,
+        let all = MCPSettings(serverEnabled: true, createMeetings: true, mailRead: true, mailSend: true, mailUpload: true, mailOrganize: true,
                               mailArrange: true, mailAttachments: true, cancelMeetings: true, respondMeetings: true)
         let (tools, _) = makeTools(events: [], settings: all)
 
         let settings = await switches(tools)
 
-        XCTAssertEqual(Set(settings.keys), ["create_meetings", "cancel_meetings", "respond_meetings", "read_mail", "prepare_mail", "mark_mail", "arrange_mail", "download_attachments"])
+        XCTAssertEqual(Set(settings.keys), ["create_meetings", "cancel_meetings", "respond_meetings", "read_mail", "prepare_mail", "mark_mail", "arrange_mail", "download_attachments", "attach_files"])
         for id in MCPSettingID.allCases {
             XCTAssertEqual(settings[id.rawValue]?["enabled"], true, id.rawValue)
             XCTAssertEqual(settings[id.rawValue]?["title"]?.stringValue, id.title, "the title the settings window shows")

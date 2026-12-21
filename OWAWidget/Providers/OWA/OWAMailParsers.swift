@@ -336,6 +336,7 @@ enum OWAMailParsers {
     static func message(from dict: [String: Any]) -> MailMessage? {
         guard let ref = itemRef(dict["ItemId"]) else { return nil }
         let bodyValue = (dict["UniqueBody"] as? [String: Any]) ?? (dict["NormalizedBody"] as? [String: Any]) ?? (dict["Body"] as? [String: Any])
+        let type = (dict["Body"] as? [String: Any])?["BodyType"] as? String ?? bodyValue?["BodyType"] as? String
         let html: String? = {
             guard let value = bodyValue?["Value"] as? String else { return nil }
             if (bodyValue?["BodyType"] as? String) == "Text" {
@@ -392,7 +393,8 @@ enum OWAMailParsers {
             actions: actions,
             meeting: meeting,
             internetMessageID: string(dict["InternetMessageId"]),
-            sender: onBehalfSender(from: address(dict["From"]), sender: address(dict["Sender"]))
+            sender: onBehalfSender(from: address(dict["From"]), sender: address(dict["Sender"])),
+            bodyFormat: MailBodyFormat.allCases.first { $0.rawValue.lowercased() == type?.lowercased() }
         )
     }
 

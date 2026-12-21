@@ -139,6 +139,9 @@ struct MailComposeRequest: Identifiable, Equatable {
     /// The original as the reader shows it (`MailHTMLDocument.document`), for a reply or a
     /// forward opened from the mail window; `nil` shows its preview text instead.
     var originalDocument: String? = nil
+    var bodyFormat: MailBodyFormat? = nil
+    var htmlSource: String? = nil
+    var files: [MailOutgoingFile] = []
 
     /// A new message from a `mailto:` link (RFC 6068): the addresses before `?`, then `to`, `cc`,
     /// `subject` and `body` from the query. Approval portals put the request's number in the

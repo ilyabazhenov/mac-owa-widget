@@ -418,7 +418,8 @@ extension OWAClient {
     /// and only then sent: a reply or a forward cannot carry them in `CreateItem` itself.
     private func createMessage(_ outgoing: MailOutgoing) async throws -> MailItemRef? {
         var draft = outgoing
-        if !outgoing.inlineImages.isEmpty { draft.send = false }
+        let hasFiles = !outgoing.inlineImages.isEmpty || !outgoing.files.isEmpty
+        if hasFiles { draft.send = false }
         let created = try await preferringOWA("Mail CreateItem") {
             let json = try await mailSendingCall(
                 action: "CreateItem",
@@ -437,11 +438,11 @@ extension OWAClient {
             return OWAMailParsers.createdItemRef(fromSOAP: body)
         }
         if !draft.send, let created { draftKinds[created.id] = outgoing.kind }
-        guard !outgoing.inlineImages.isEmpty else { return created }
+        guard hasFiles else { return created }
         guard let created else { throw MailError.serverError("no draft id") }
         let ref: MailItemRef
         do {
-            ref = try await attachInlineImages(outgoing.inlineImages, to: created)
+            ref = try await attach(outgoing.inlineImages, files: outgoing.files, to: created)
         } catch {
             // A draft without its pictures would show empty frames: it goes, and the user retries.
             try? await mailDeleteDraft(created)
@@ -454,27 +455,36 @@ extension OWAClient {
         return ref
     }
 
-    /// Repeating it is harmless at worst (a picture attached twice to an unsent draft).
-    private func attachInlineImages(_ images: [MailInlineImage], to draft: MailItemRef) async throws -> MailItemRef {
-        // No change key: a repeat after a lost answer would be refused as stale.
-        let parent = MailItemRef(id: draft.id, changeKey: nil)
+    func mailAttachFiles(_ files: [MailOutgoingFile], to draft: MailItemRef) async throws -> MailItemRef {
+        try await attach([], files: files, to: draft)
+    }
+
+    private func attach(_ images: [MailInlineImage], files: [MailOutgoingFile], to draft: MailItemRef) async throws -> MailItemRef {
+        // File uploads must target exactly the draft reviewed by the user.
+        let parent = files.isEmpty ? MailItemRef(id: draft.id, changeKey: nil) : draft
         let note = "count=\(images.count) bytes=\(images.reduce(0) { $0 + $1.data.count })"
         let updated = try await preferringOWA("Mail CreateAttachment") {
             let json = try await mailSendingCall(
                 action: "CreateAttachment",
-                payload: OWAMailPayloads.createInlineAttachmentsJSON(parent: parent, images: images, timeZoneID: windowsTimezoneID()),
-                mayRepeat: true,
+                payload: OWAMailPayloads.createInlineAttachmentsJSON(parent: parent, images: images, attachments: files, timeZoneID: windowsTimezoneID()),
+                mayRepeat: files.isEmpty,
                 note: note
             )
             return OWAMailParsers.attachmentRootItemRef(fromJSON: json)
         } ews: {
             let body = try await ewsCall(
                 action: "CreateAttachment",
-                soap: OWAMailPayloads.createInlineAttachmentsSOAP(parent: parent, images: images),
-                mayRepeat: true,
+                soap: OWAMailPayloads.createInlineAttachmentsSOAP(parent: parent, images: images, attachments: files),
+                mayRepeat: files.isEmpty,
                 note: note
             )
             return OWAMailParsers.attachmentRootItemRef(fromSOAP: body)
+        }
+        if !files.isEmpty {
+            guard let updated, updated.id == draft.id, updated.changeKey != nil else {
+                throw MailError.serverError("Unverified file upload")
+            }
+            return updated
         }
         guard let updated else {
             // Without the new change key `SendItem` would be refused as stale.

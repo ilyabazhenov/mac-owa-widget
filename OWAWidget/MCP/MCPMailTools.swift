@@ -103,6 +103,8 @@ final class MCPMailTools {
     private let canHandOff: () -> Bool
     private let isEnabled: () -> Bool
     private let canSend: () -> Bool
+    private let canAttachFiles: () -> Bool
+    private let formatPolicy: () -> MailFormatPolicy
     private let canOrganize: () -> Bool
     private let canArrange: () -> Bool
     /// `attachment_id`, `inline_images`, `cid:` images in `html` and get_mail_attachment.
@@ -142,6 +144,8 @@ final class MCPMailTools {
         canHandOff: @escaping () -> Bool = { false },
         isEnabled: @escaping () -> Bool = { false },
         canSend: @escaping () -> Bool = { false },
+        canAttachFiles: @escaping () -> Bool = { false },
+        formatPolicy: @escaping () -> MailFormatPolicy = { .automatic },
         canOrganize: @escaping () -> Bool = { false },
         canArrange: @escaping () -> Bool = { false },
         canDownloadAttachments: @escaping () -> Bool = { false },
@@ -161,6 +165,8 @@ final class MCPMailTools {
         self.canHandOff = canHandOff
         self.isEnabled = isEnabled
         self.canSend = canSend
+        self.canAttachFiles = canAttachFiles
+        self.formatPolicy = formatPolicy
         self.canOrganize = canOrganize
         self.canArrange = canArrange
         self.canDownloadAttachments = canDownloadAttachments
@@ -1217,6 +1223,12 @@ final class MCPMailTools {
 
     private func prepareMail(_ arguments: [String: JSONValue], _ coder: MCPDateCoder, client: String?) async throws -> MCPToolResult {
         guard canSend() else { return .failure(.settingOff(.prepareMail, Self.sendDisabledMessage)) }
+        let selfOnly = try optionalBool(arguments, "self_only") ?? false
+        let uploadDisabled = ToolError.settingOff(.attachFiles, "Adding local files is disabled. Nothing was sent. Do not retry without the attachments.")
+        if let value = arguments["attachment_paths"], value.arrayValue?.isEmpty != true, !canAttachFiles() {
+            return .failure(uploadDisabled)
+        }
+        let localFiles = try MCPMailFile.proposals(arguments["attachment_paths"])
         let account = try mailAccount(arguments)
         guard let kind = arguments["kind"]?.stringValue.flatMap({ raw -> MailOutgoing.Kind? in
             switch raw {
@@ -1244,11 +1256,33 @@ final class MCPMailTools {
             throw ToolError("`\(name)` contains invisible characters (zero-width spaces, Unicode tags, variation selectors, blank Braille cells, control characters), which the user cannot see in the confirmation. Remove them.")
         }
 
+        let requestedFormat = arguments["body_format"]
+        guard requestedFormat == nil || requestedFormat == .string("text") || requestedFormat == .string("html") else {
+            throw ToolError("body_format must be text or html")
+        }
+        let useSignature = try optionalBool(arguments, "use_signature") ?? true
+        let signature = useSignature ? try MailSignature.load(account.id) : ""
+        // Implicit HTML is still literal user text. Only an explicit html request enables markup.
+        var source: String? = requestedFormat == .string("html") ? body : nil
+        if !signature.isEmpty {
+            let content = source ?? RichTextHTML.escape(body).replacingOccurrences(of: "\n", with: "<br/>")
+            source = content + "<br/><br/>" + signature
+        }
+        let formatted = try source.map { try MCPMailHTML($0) }
+        let visibleBody = formatted?.text ?? body
+
         var original: MailMessage?
         if kind != .new {
             let id = try requiredID(arguments, "message_id", from: "get_mail_thread")
             original = try await request(account, context: "mcp.mail.original") { try await $0.mailMessage(MailItemRef(id: id, changeKey: nil)) }
         }
+        let format: MailBodyFormat
+        switch requestedFormat {
+        case .string("html"): format = .html
+        case .string("text"): format = .text
+        default: format = formatPolicy().resolve(original)
+        }
+        let choice = MCPMailFormatSelection(format)
         let own = await ownAddress(account)
         let ownDomain = Self.domain(own)
         if let original, to.isEmpty, cc.isEmpty, kind != .forward {
@@ -1265,13 +1299,18 @@ final class MCPMailTools {
         }
         cc = cc.filter { address in !to.contains { $0.caseInsensitiveCompare(address) == .orderedSame } }
 
+        let selfRefusal = ToolError("Self-only mail requires exactly your Exchange address in To, no Cc or Bcc. Nothing was sent.")
+        if selfOnly {
+            guard let own, to.count == 1, to[0].lowercased() == own.lowercased(), cc.isEmpty else { throw selfRefusal }
+        }
         let shownSubject = subjectArgument.isEmpty
             ? MailComposeDraftBuilder.defaultSubject(kind, original: original?.subject ?? "")
             : subjectArgument
-        let outgoing = MailOutgoing(kind: kind, reference: original?.ref, to: to, cc: cc, subject: subjectArgument, body: RichText(plain: body))
+        let outgoing = MailOutgoing(kind: kind, reference: original?.ref, to: to, cc: cc, subject: subjectArgument, body: RichText(plain: visibleBody), formattedBody: format == .html ? formatted : nil, bodyFormat: format)
 
-        let key = [account.id.uuidString, "\(kind)", original?.ref.id ?? "", to.map { $0.lowercased() }.sorted().joined(separator: ","),
-                   cc.map { $0.lowercased() }.sorted().joined(separator: ","), subjectArgument, body].joined(separator: "|")
+        let contentKey = [account.id.uuidString, "\(kind)", original?.ref.id ?? "", to.map { $0.lowercased() }.sorted().joined(separator: ","),
+                   cc.map { $0.lowercased() }.sorted().joined(separator: ","), subjectArgument, format.rawValue, formatted?.fragment ?? body]
+        let key = (contentKey + [String(selfOnly)] + localFiles.map(\.identity)).map { "\($0.utf8.count):\($0)" }.joined()
         let now = clock()
         recentSends = recentSends.filter { now.timeIntervalSince($0.value.date) < Self.duplicateWindow }
         if let earlier = recentSends[key] {
@@ -1312,6 +1351,10 @@ final class MCPMailTools {
             do {
                 let message = try await request(account, context: "mcp.mail.review") { try await $0.mailDraftForReview(ref) }
                 prepared = try MailPreparedSend.make(draft: message, outgoing: outgoing)
+                if selfOnly {
+                    guard prepared.to.count == 1, prepared.to.first?.email?.lowercased() == own?.lowercased(),
+                          prepared.cc.isEmpty, prepared.bcc.isEmpty else { throw selfRefusal }
+                }
             } catch {
                 discardDraft(ref, account)
                 throw error
@@ -1343,19 +1386,36 @@ final class MCPMailTools {
             to: prepared.to.map(recipient),
             cc: (prepared.cc + prepared.bcc).map(recipient),
             subject: shownSubject,
-            body: body,
+            body: visibleBody,
             original: original.map { MCPMailProposal.Original(from: $0.from?.displayName ?? "", subject: $0.subject, received: $0.received) },
             // Everything the draft carries, inline pictures included: a forward sends them all.
             forwardedAttachments: prepared.attachments.map(\.name),
             client: client ?? "",
             externalCheckAvailable: ownDomain != nil,
-            canOpenDraft: canHandOff()
+            canOpenDraft: !selfOnly && canHandOff(),
+            formattedBody: formatted,
+            localFiles: localFiles,
+            selection: canAttachFiles() ? MCPMailFileSelection(localFiles, forwarded: prepared.attachments.map(\.name)) : nil,
+            formatChoice: choice
         )
 
         panelTimes.append(now)
         let answer = await confirmer.confirm(proposal, timeout: confirmationTimeout)
+        let finalFormat = choice.value
         if answer != .confirmed { discardDraft(prepared.draft, account) }
         if answer == .rejected || answer == .timedOut { lastDecline = clock() }
+        var approvedFiles: [MailOutgoingFile] = []
+        let selected = proposal.selection?.files ?? localFiles
+        if !selected.isEmpty && (answer == .confirmed || (answer == .handedOff && proposal.canOpenDraft)) {
+            do {
+                guard canSend(), canAttachFiles() else { throw uploadDisabled }
+                approvedFiles = try await Task.detached { try selected.map { try $0.read() } }.value
+                guard canSend(), canAttachFiles() else { throw uploadDisabled }
+            } catch {
+                if answer == .confirmed { discardDraft(prepared.draft, account) }
+                throw error
+            }
+        }
         switch answer {
         case .confirmed:
             // Settings or the client's mail access may have changed while the panel was open.
@@ -1366,7 +1426,12 @@ final class MCPMailTools {
         case .rejected:
             return .failure(.userDeclined, "The user declined in OWA Widget. Nothing was sent; do not retry unless the user asks.")
         case .handedOff where proposal.canOpenDraft:
-            handOff(MailComposeRequest(kind: kind, original: original, to: to, cc: cc, subject: shownSubject, body: body))
+            var compose = MailComposeRequest(kind: kind, original: original, to: to, cc: cc, subject: shownSubject, body: visibleBody)
+            compose.bodyFormat = finalFormat
+            compose.htmlSource = source
+            compose.files = approvedFiles
+            if let html = original?.bodyHTML { compose.originalDocument = MailHTMLDocument.document(body: html) }
+            handOff(compose)
             var result = commonFields(coder, account)
             result["sent"] = false
             result["handed_off"] = true
@@ -1393,10 +1458,63 @@ final class MCPMailTools {
         let sending = Task { @MainActor in
             await guardRef.acquireSlot()
             defer { guardRef.releaseSlot() }
-            try await provider.mailSendDraft(draft)
+            var target = draft
+            if finalFormat != format {
+                // Never send the old draft after the user changes format in the panel.
+                discardDraft(draft, account)
+                guard canSend() else { throw ToolError.settingOff(.prepareMail, Self.sendDisabledMessage) }
+                var replacement = draftRequest
+                replacement.bodyFormat = finalFormat
+                replacement.formattedBody = finalFormat == .html ? formatted : nil
+                let ref: MailItemRef
+                do {
+                    guard let saved = try await provider.mailSend(replacement) else { throw MailError.recipientsUnverified }
+                    ref = saved
+                } catch {
+                    throw ToolError(.exchangeError, "Exchange could not create the draft in the selected format. Nothing was sent.")
+                }
+                do {
+                    let updated = try await provider.mailDraftForReview(ref)
+                    let verified = try MailPreparedSend.make(draft: updated, outgoing: replacement)
+                    guard updated.isDraft, updated.ref.id == ref.id, updated.ref.changeKey != nil, canSend(),
+                          verified.to == prepared.to, verified.cc == prepared.cc, verified.bcc == prepared.bcc,
+                          verified.attachments.map(\.name) == prepared.attachments.map(\.name),
+                          verified.attachments.map(\.size) == prepared.attachments.map(\.size),
+                          verified.attachments.map(\.isInline) == prepared.attachments.map(\.isInline)
+                    else { throw MailError.recipientsUnverified }
+                    target = updated.ref
+                } catch {
+                    discardDraft(ref, account)
+                    throw ToolError(.exchangeError, "The replacement draft could not be verified. Nothing was sent.")
+                }
+            }
+            if !approvedFiles.isEmpty {
+                do {
+                    guard canAttachFiles(), canSend() else { throw uploadDisabled }
+                    guard target.changeKey != nil else { throw MailError.recipientsUnverified }
+                    let parent = target
+                    target = try await provider.mailAttachFiles(approvedFiles, to: parent)
+                    let updated = try await provider.mailDraftForReview(target)
+                    guard updated.isDraft, updated.ref == target, target.id == parent.id,
+                          target.changeKey != nil, updated.hiddenRecipientCount == 0,
+                          updated.to == prepared.to, updated.cc == prepared.cc, updated.bcc == prepared.bcc,
+                          updated.attachments.count == prepared.attachments.count + approvedFiles.count,
+                          approvedFiles.allSatisfy({ file in
+                              updated.attachments.contains { !$0.isInline && !$0.isItemAttachment && $0.name == file.name }
+                          }) else { throw MailError.recipientsUnverified }
+                    guard canAttachFiles(), canSend() else { throw uploadDisabled }
+                } catch {
+                    discardDraft(target, account)
+                    if let refusal = error as? ToolError { throw refusal }
+                    throw ToolError(.exchangeError, "Could not verify the files and recipients on the updated draft. Nothing was sent.")
+                }
+            }
+            try await provider.mailSendDraft(target)
         }
         do {
             try await sending.value
+        } catch let refusal as ToolError {
+            return .failure(refusal)
         } catch {
             accessGuard.report(error, context: "mcp.mail.send")
             MCPDebugLog.log("prepare_mail send failed: \(error.localizedDescription)")
@@ -1409,6 +1527,7 @@ final class MCPMailTools {
         sendTimes.append(now)
         var result = commonFields(coder, account)
         result["sent"] = true
+        result["body_format"] = .string(finalFormat.rawValue.lowercased())
         result["kind"] = .string(arguments["kind"]?.stringValue ?? "")
         result["to"] = .array(prepared.to.map { JSONValue.string($0.email ?? $0.displayName) })
         result["cc"] = .array((prepared.cc + prepared.bcc).map { JSONValue.string($0.email ?? $0.displayName) })
