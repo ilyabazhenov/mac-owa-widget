@@ -19,6 +19,8 @@ struct MCPSettings: Codable, Equatable, Sendable {
     var mailRead = false
     /// Off by default: an email goes out only after the user confirms it in the app's panel.
     var mailSend = false
+    /// Local files proposed by an assistant. Independent of reading attachments.
+    var mailUpload = false
     /// Off by default: marking mail threads read or unread (`set_mail_read`). Reversible and
     /// sends nothing, so no panel asks; it still needs `mailRead`.
     var mailOrganize = false
@@ -38,7 +40,7 @@ struct MCPSettings: Codable, Equatable, Sendable {
 
 extension MCPSettings {
     private enum CodingKeys: String, CodingKey {
-        case serverEnabled, createMeetings, askNewClients, mailRead, mailSend, mailOrganize, mailArrange, mailAttachments, cancelMeetings, respondMeetings
+        case serverEnabled, createMeetings, askNewClients, mailRead, mailSend, mailUpload, mailOrganize, mailArrange, mailAttachments, cancelMeetings, respondMeetings
     }
 
     /// Settings saved before a switch existed lack its key: it takes its default (off).
@@ -48,6 +50,7 @@ extension MCPSettings {
         createMeetings = try container.decodeIfPresent(Bool.self, forKey: .createMeetings) ?? false
         askNewClients = try container.decodeIfPresent(Bool.self, forKey: .askNewClients) ?? true
         mailRead = try container.decodeIfPresent(Bool.self, forKey: .mailRead) ?? false
+        mailUpload = try container.decodeIfPresent(Bool.self, forKey: .mailUpload) ?? false
         mailSend = try container.decodeIfPresent(Bool.self, forKey: .mailSend) ?? false
         mailOrganize = try container.decodeIfPresent(Bool.self, forKey: .mailOrganize) ?? false
         mailArrange = try container.decodeIfPresent(Bool.self, forKey: .mailArrange) ?? false
@@ -70,6 +73,7 @@ extension MCPSettings {
         case .respondMeetings: respondMeetings
         case .readMail: mailRead
         case .prepareMail: mailRead && mailSend
+        case .attachFiles: mailRead && mailSend && mailUpload
         case .markMail: mailRead && mailOrganize
         case .arrangeMail: mailRead && mailArrange
         case .downloadAttachments: mailAttachments

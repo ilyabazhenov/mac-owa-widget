@@ -679,6 +679,10 @@
 "mail.popover.failed" = "Could not check mail";
 "mail.settings.enabled" = "Exchange mail in OWA Widget";
 "mail.settings.enabled.hint" = "The mail window and the unread count. Messages are never stored on disk; reading happens over the same connection as the calendar.";
+"mail.settings.signature" = "HTML signature for AI mail";
+"mail.settings.signatureHint" = "Example: <b>Name</b><br>Title";
+"mail.settings.signatureError" = "Signature unavailable or not saved. Check the markup and length (up to 4000 characters).";
+"mail.compose.invalidHTML" = "Invalid HTML markup";
 "mail.settings.noAccount" = "Mail needs an Exchange account (Settings → Accounts).";
 "mail.settings.account" = "Account";
 "mail.settings.section.popover" = "In the popover and menu bar";
@@ -697,6 +701,9 @@
 "mcp.mail.section" = "Mail";
 "mcp.mail.read" = "Let AI assistants read mail";
 "mcp.mail.read.description" = "Folders, lists, conversations and search. Each client is asked separately the first time. Assistants change nothing in the mailbox: no moves or deletions, and read marks only if you allow them below.";
+"mcp.mail.upload" = "Allow adding attachments";
+"mcp.mail.upload.description" = "Assistants can propose up to 5 local files totalling 6 MB. Check the paths before confirming. Files are read only after Send or Open as Draft.";
+"mcp.mail.confirm.files" = "Files from this Mac";
 "mcp.mail.send" = "Let assistants prepare emails";
 "mcp.mail.send.description" = "An email goes out only after you press Send in OWA Widget’s window; the button works after 3 seconds, external and new recipients are highlighted. At most 5 per hour.";
 "mcp.mail.organize" = "Let assistants change mail marks: read";
@@ -984,3 +991,15 @@
 "preferences.invitations.replySection" = "Answering invitations";
 "preferences.invitations.notifyOrganizer" = "Tell the organizer about my answer";
 "preferences.invitations.notifyOrganizer.hint" = "Where “Tell the organizer” starts in the meeting card and the bell in the invitation panel; you can change it before each answer. Without it the answer stays in your calendar only and the organizer sees “no response”.";
+
+"mcp.mail.pick.add" = "Add attachment";
+"mcp.mail.pick.remove" = "Remove attachment";
+"mcp.mail.pick.error" = "Files were not added. Check file access and unique names. Select up to 5 nonempty local files totaling up to 6 MiB.";
+"mail.format.policy" = "Outgoing message format";
+"mail.format.automatic" = "Automatic";
+"mail.format.html" = "Always HTML";
+"mail.format.text" = "Always plain text";
+"mail.format.hint" = "New messages use HTML. Replies and forwards follow the original format when Exchange provides it.";
+"mail.format.short" = "Text";
+"mail.format.noSignature" = "Signature unavailable. Add it manually before sending.";
+"mail.format.images" = "Remove inline images before switching to plain text.";

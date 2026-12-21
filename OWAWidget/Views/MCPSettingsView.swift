@@ -82,6 +82,13 @@ struct MCPSettingsView: View {
                 )
                 .padding(.leading, 16)
                 SettingsToggle(
+                    title: localization.tr("mcp.mail.upload"),
+                    info: localization.tr("mcp.mail.upload.description"),
+                    isOn: $server.canAttachFiles,
+                    isEnabled: server.isEnabled && server.canReadMail && server.canSendMail
+                )
+                .padding(.leading, 32)
+                SettingsToggle(
                     title: localization.tr("mcp.mail.organize"),
                     info: localization.tr("mcp.mail.organize.description"),
                     isOn: $server.canOrganizeMail,

@@ -191,16 +191,31 @@ final class MCPMailToolsTests: XCTestCase {
         var draftExtraTo: [MailAddress] = []
         func setDraftExtraTo(_ value: [MailAddress]) { draftExtraTo = value }
 
+        private(set) var uploadCount = 0
+        var dropFiles = false
+        func omitUploadedFiles() { dropFiles = true }
+
+        func mailAttachFiles(_ files: [MailOutgoingFile], to draft: MailItemRef) async throws -> MailItemRef {
+            guard drafts[draft.id] != nil, draft.changeKey == "CK-DRAFT-2" else { throw MailError.notFound }
+            uploadCount += 1
+            if !dropFiles { drafts[draft.id]?.files = files }
+            return MailItemRef(id: draft.id, changeKey: "CK-FILES")
+        }
+
         func mailDraftForReview(_ ref: MailItemRef) async throws -> MailMessage {
             guard let outgoing = drafts[ref.id] else { throw MailError.notFound }
             let original = outgoing.reference.flatMap { reference in threads.values.flatMap(\.messages).first { $0.ref.id == reference.id } }
+            let files = outgoing.files.map {
+                MailAttachmentInfo(id: $0.name, name: $0.name, contentType: $0.contentType,
+                                   size: $0.data.count, isInline: false, contentID: nil, isItemAttachment: false)
+            }
             return MailMessage(
-                ref: MailItemRef(id: ref.id, changeKey: "CK-DRAFT-2"), conversationID: nil, parentFolderID: "DRAFTS", kind: .note,
+                ref: MailItemRef(id: ref.id, changeKey: files.isEmpty ? "CK-DRAFT-2" : "CK-FILES"), conversationID: nil, parentFolderID: "DRAFTS", kind: .note,
                 subject: outgoing.subject, from: nil,
                 to: outgoing.to.map { MailAddress(name: $0, email: $0) } + draftExtraTo,
                 cc: outgoing.cc.map { MailAddress(name: $0, email: $0) }, bcc: [],
                 hiddenRecipientCount: 0, received: nil, sent: nil, isRead: true, isDraft: true, importance: .normal,
-                bodyHTML: outgoing.body.plainText, preview: "", attachments: outgoing.kind == .forward ? (original?.attachments ?? []) : [],
+                bodyHTML: outgoing.body.plainText, preview: "", attachments: (outgoing.kind == .forward ? (original?.attachments ?? []) : []) + files,
                 categories: [], isFlagged: false, actions: [], meeting: nil, internetMessageID: nil
             )
         }
@@ -234,10 +249,12 @@ final class MCPMailToolsTests: XCTestCase {
 
     private final class FakeMailConfirmer: MCPMailConfirming {
         var outcome: MCPConfirmationOutcome
+        var review: ((MCPMailProposal) -> Void)?
         private(set) var proposals: [MCPMailProposal] = []
         init(_ outcome: MCPConfirmationOutcome) { self.outcome = outcome }
         func confirm(_ proposal: MCPMailProposal, timeout: TimeInterval) async -> MCPConfirmationOutcome {
             proposals.append(proposal)
+            review?(proposal)
             return outcome
         }
     }
@@ -289,7 +306,7 @@ final class MCPMailToolsTests: XCTestCase {
     private static let fixtureNow = Date(timeIntervalSince1970: 1_792_000_000 + 86_400)
 
     private func makeTools(
-        read: Bool = true, send: Bool = true, organize: Bool = true, arrange: Bool = true, attachments: Bool = true, marker: MCPMailReadMarking? = nil, draftWindow: Bool = true,
+        read: Bool = true, send: Bool = true, upload: Bool = false, organize: Bool = true, arrange: Bool = true, attachments: Bool = true, marker: MCPMailReadMarking? = nil, draftWindow: Bool = true,
         accessGuard: MCPAccessGuard? = nil, readSwitch: (() -> Bool)? = nil
     ) -> MCPMailTools {
         if marker == nil, mailService == nil {
@@ -303,6 +320,8 @@ final class MCPMailToolsTests: XCTestCase {
             canHandOff: { draftWindow },
             isEnabled: readSwitch ?? { read },
             canSend: { send },
+            canAttachFiles: { upload },
+            formatPolicy: { [weak self] in self?.mailService?.settings.formatPolicy ?? .automatic },
             canOrganize: { organize },
             canArrange: { arrange },
             canDownloadAttachments: { attachments },
@@ -1099,6 +1118,180 @@ final class MCPMailToolsTests: XCTestCase {
         let threadID = try XCTUnwrap(list["threads"]?.arrayValue?.first?["thread_id"]?.stringValue)
         let read = try object(await tools.call(name: "get_mail_thread", arguments: ["thread_id": .string(threadID)], client: nil))
         return try XCTUnwrap(read["messages"]?.arrayValue?.first?["message_id"]?.stringValue)
+    }
+
+    func testUploadSwitchIsIndependentAndOffForExistingUsers() throws {
+        var settings = try JSONDecoder().decode(MCPSettings.self, from: Data(#"{"mailRead":true,"mailSend":true,"mailAttachments":true}"#.utf8))
+        XCTAssertFalse(settings.isOn(.attachFiles))
+        settings.mailUpload = true
+        settings.mailAttachments = false
+        XCTAssertTrue(settings.isOn(.attachFiles))
+        XCTAssertFalse(settings.isOn(.downloadAttachments))
+        settings.mailSend = false
+        XCTAssertFalse(settings.isOn(.attachFiles))
+    }
+
+    private func localMail(_ file: URL) -> [String: JSONValue] {
+        ["kind": "new", "subject": "Test", "to": ["test@example.org"], "body_format": "html",
+         "body": "<b>File</b>", "attachment_paths": [.string(file.path)]]
+    }
+
+    func testTextSwitchPreservesParagraphsAndSignatureLines() throws {
+        let html = "<p><strong>Title</strong></p>\n<p>A <em>B</em><br/>C</p><p>Name<br>Team</p>"
+        XCTAssertEqual(try MCPMailHTML(html).text, "Title\n\nA B\nC\n\nName\nTeam")
+        XCTAssertEqual(try MCPMailHTML("<p>Hello</p><br/><br/>Name<br/>Team").text, "Hello\n\nName\nTeam")
+        XCTAssertEqual(try MCPMailHTML("A<div>B</div><div>C</div>").text, "A\nB\nC")
+        XCTAssertEqual(try MCPMailHTML("A<br/><br/>B").text, "A\n\nB")
+    }
+
+    func testFormatPreferenceAndFinalPanelOverride() async throws {
+        let tools = makeTools()
+        mailService?.updateSettings { $0.formatPolicy = .text }
+        var args: [String: JSONValue] = ["kind": "new", "to": ["test@example.org"], "subject": "Test", "body": "A < B"]
+        _ = try object(await tools.call(name: "prepare_mail", arguments: args, client: nil))
+        args["body_format"] = "html"
+        args["body"] = "<b>Example</b>"
+        confirmer.review = { proposal in
+            XCTAssertEqual(proposal.formatChoice?.value, .html)
+            proposal.formatChoice?.value = .text
+        }
+        _ = try object(await tools.call(name: "prepare_mail", arguments: args, client: nil))
+        let sent = await provider.sent
+        XCTAssertEqual(sent.map(\.bodyFormat), [.text, .text])
+        XCTAssertEqual(sent.map(\.body.text), ["A < B", "Example"])
+        XCTAssertNil(sent.last?.formattedBody)
+    }
+
+    func testManualSelectionSendsOnlyReviewedFiles() async throws {
+        let first = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        let second = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer {
+            try? FileManager.default.removeItem(at: first)
+            try? FileManager.default.removeItem(at: second)
+        }
+        try Data("first".utf8).write(to: first)
+        try Data("second".utf8).write(to: second)
+        confirmer.review = { proposal in
+            guard let selection = proposal.selection, let original = selection.files.first else { return XCTFail() }
+            selection.add([first])
+            XCTAssertTrue(selection.failed)
+            XCTAssertEqual(selection.files.count, 1)
+            selection.add([second])
+            XCTAssertFalse(selection.failed)
+            XCTAssertEqual(selection.files.count, 2)
+            selection.remove(original)
+        }
+        let pickerTools = makeTools(upload: true, attachments: false)
+        _ = await pickerTools.call(name: "prepare_mail", arguments: localMail(first), client: nil)
+        let picked = await provider.sent
+        XCTAssertEqual(picked.last?.files.map(\.name), [second.lastPathComponent])
+        XCTAssertEqual(picked.last?.files.first?.data, Data("second".utf8))
+    }
+
+    func testSelfOnlyRefusesRecipientsAddedByExchange() async throws {
+        let tools = makeTools()
+        let id = try await messageID(tools)
+        await provider.setDraftExtraTo([MailAddress(name: "Other", email: "other@example.org")])
+        let result = await tools.call(name: "prepare_mail", arguments: [
+            "kind": "reply", "message_id": .string(id), "body": "<b>Test</b>", "body_format": "html",
+            "self_only": true, "to": ["a.morgan@example.com"]
+        ], client: nil)
+        XCTAssertRefusal(result, .invalidArgument)
+        XCTAssertTrue(confirmer.proposals.isEmpty)
+        let sent = await provider.sent
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    func testAReplacedFileOrSymlinkCannotBeSent() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("report.xlsx")
+        try Data("before".utf8).write(to: url)
+        let file = try XCTUnwrap(MCPMailFile.proposals([.string(url.path)]).first)
+        try Data("after!".utf8).write(to: url, options: .atomic)
+        XCTAssertThrowsError(try file.read())
+        let alias = directory.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: url)
+        XCTAssertThrowsError(try MCPMailFile.proposals([.string(alias.path)]))
+        XCTAssertThrowsError(try MCPMailFile.proposals([.string(url.path), .string(url.path)]))
+    }
+
+    func testLocalFileRefusalCannotSendWithoutIt() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("sample".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let denied = await makeTools().call(name: "prepare_mail", arguments: localMail(file), client: nil)
+        XCTAssertRefusal(denied, .settingDisabled)
+        XCTAssertTrue(confirmer.proposals.isEmpty)
+        confirmer.outcome = .rejected
+        let rejected = await makeTools(upload: true).call(name: "prepare_mail", arguments: localMail(file), client: nil)
+        XCTAssertRefusal(rejected, .userDeclined)
+        let uploads = await provider.uploadCount
+        XCTAssertEqual(uploads, 0)
+        let sent = await provider.sent
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    func testApprovedFileAndHTMLReachTheSameDraft() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".xlsx")
+        let bytes = Data("sample".utf8)
+        try bytes.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let tools = makeTools(upload: true, attachments: false)
+        _ = try object(await tools.call(name: "prepare_mail", arguments: localMail(file), client: nil))
+        XCTAssertEqual(confirmer.proposals.first?.localFiles.first?.name, file.lastPathComponent)
+        let sent = await provider.sent
+        XCTAssertEqual(sent.first?.files.first?.data, bytes)
+        XCTAssertEqual(sent.first?.formattedBody?.fragment, "<b>File</b>")
+        await provider.omitUploadedFiles()
+        var another = localMail(file)
+        another["subject"] = "Missing"
+        let failed = await tools.call(name: "prepare_mail", arguments: another, client: nil)
+        XCTAssertRefusal(failed, .exchangeError)
+        let after = await provider.sent
+        XCTAssertEqual(after.count, 1)
+    }
+
+    func testHTMLReplyUsesOneCanonicalFragmentForReviewAndBothTransports() async throws {
+        let tools = makeTools()
+        let id = try await messageID(tools)
+        let html = "<p>Ready <b>now</b> &amp; tomorrow</p><table><tr><td>12</td></tr></table>"
+        _ = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "reply_all", "message_id": .string(id), "body_format": "html", "body": .string(html)
+        ], client: nil))
+        let sent = await provider.sent
+        let message = try XCTUnwrap(sent.first)
+        let canonical = try XCTUnwrap(message.formattedBody)
+        XCTAssertEqual(canonical, confirmer.proposals.first?.formattedBody)
+        XCTAssertTrue(canonical.fragment.contains("Ready <b>now</b> &amp; tomorrow"))
+        XCTAssertTrue(OWAMailPayloads.createMessageSOAP(message).contains(canonical.fragment))
+        let request = OWAMailPayloads.createMessageJSON(message, timeZoneID: "UTC")
+        let body = try XCTUnwrap(request["Body"] as? [String: Any])
+        let item = try XCTUnwrap((body["Items"] as? [[String: Any]])?.first)
+        XCTAssertNotNil(item["ReferenceItemId"])
+        let addition = try XCTUnwrap(item["NewBodyContent"] as? [String: Any])
+        XCTAssertTrue(addition.values.contains { ($0 as? String)?.contains(canonical.fragment) == true })
+    }
+
+    func testHTMLRejectsInvisibleOrActiveContent() throws {
+        for input in ["<p>unclosed", "<img src='x'/>", "<b style='display:none'>x</b>",
+                      "<a href='javascript:x'>link</a>", "&#x202e;", "&#x200b;", "<!DOCTYPE a><p>x</p>"] {
+            XCTAssertThrowsError(try MCPMailHTML(input), input)
+        }
+        let link = try MCPMailHTML("<a href='https://example.org'>label</a>")
+        XCTAssertTrue(link.text.contains("https://example.org"))
+    }
+
+    func testHTMLHandOffRetainsSourceAndQuotedDocument() async throws {
+        confirmer.outcome = .handedOff
+        let tools = makeTools()
+        let id = try await messageID(tools)
+        _ = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "reply", "message_id": .string(id), "body_format": "html", "body": "<b>Hello</b>"
+        ], client: nil))
+        XCTAssertEqual(handedOff.first?.htmlSource, "<b>Hello</b>")
+        XCTAssertNotNil(handedOff.first?.originalDocument)
     }
 
     func testReplyAllGoesOutOnlyAfterConfirmation() async throws {

@@ -150,6 +150,10 @@ final class OWAMailParsersTests: XCTestCase {
           {"ItemId":{"Id":"I1"},"ItemClass":"IPM.Note","NormalizedBody":{"BodyType":"Text","Value":"a < b & <script>"}}]}]}}}
         """
         let message = try XCTUnwrap(OWAMailParsers.messages(data(json)).first)
+        XCTAssertEqual(message.bodyFormat, .text)
+        XCTAssertEqual(MailFormatPolicy.automatic.resolve(message.with(isRead: true)), .text)
+        XCTAssertEqual(MailFormatPolicy.html.resolve(message), .html)
+        XCTAssertEqual(MailFormatPolicy.automatic.resolve(nil), .html)
         XCTAssertEqual(message.bodyHTML, "<div style=\"white-space: pre-wrap\">a &lt; b &amp; &lt;script&gt;</div>")
     }
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import OWAWidget
 
@@ -166,6 +167,42 @@ final class MCPProtocolHandlerTests: XCTestCase {
         XCTAssertTrue(MCPProtocolHandler.legacyVersions.contains("2025-06-18"))
         let ring = handler.resourceUpdated(subscriptionID: nil)
         XCTAssertEqual(ring["params"], ["uri": .string(MCPChangeResource.uri)])
+    }
+
+    func testSkillsAreDiscoverableAndMatchTheServedResources() throws {
+        var session = MCPSessionState()
+        let discover = reply(handler.handle(request(1, "server/discover", ["_meta": modernMeta]), session: &session))
+        XCTAssertEqual(discover["result"]?["capabilities"]?["extensions"]?["io.modelcontextprotocol/skills"], [:])
+        let list = reply(handler.handle(request(2, "skills/list", ["_meta": modernMeta]), session: &session))["result"]
+        XCTAssertEqual(list?["cacheScope"], "private")
+        XCTAssertNotNil(list?["ttlMs"])
+        let entries = try XCTUnwrap(list?["skills"]?.arrayValue)
+        XCTAssertEqual(entries.count, 3)
+        for entry in entries {
+            let uri = try XCTUnwrap(entry["uri"])
+            let params: JSONValue = ["_meta": modernMeta, "uri": uri]
+            let get = reply(handler.handle(request(3, "skills/get", params), session: &session))["result"]
+            XCTAssertEqual(get?["skill"], entry)
+            XCTAssertNotNil(get?["ttlMs"])
+            let read = reply(handler.handle(request(4, "resources/read", params), session: &session))["result"]
+            let file = try XCTUnwrap(read?["contents"]?.arrayValue?.first)
+            XCTAssertEqual(file["mimeType"], "text/markdown")
+            let text = try XCTUnwrap(file["text"]?.stringValue)
+            let data = Data(text.utf8)
+            let manifest = try XCTUnwrap(entry["resources"]?.arrayValue?.first)
+            XCTAssertEqual(manifest["uri"], uri)
+            XCTAssertEqual(manifest["size"], .int(Int64(data.count)))
+            let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            XCTAssertEqual(manifest["digest"], .string("sha256:" + hex))
+            let name = try XCTUnwrap(entry["frontmatter"]?["name"]?.stringValue)
+            XCTAssertTrue(text.hasPrefix("---\nname: " + name + "\n"))
+            XCTAssertTrue(MCPToolRegistry.instructions.contains("skill://" + name + "/SKILL.md"))
+        }
+        let invalid: JSONValue = ["_meta": modernMeta, "uri": "skill://owa-mail/../private.txt"]
+        for method in ["skills/get", "resources/read"] {
+            let error = reply(handler.handle(request(5, method, invalid), session: &session))["error"]
+            XCTAssertEqual(error?["code"], .int(Int64(JSONRPCErrorCode.invalidParams)))
+        }
     }
 
     func testResourcesListAndRead() {

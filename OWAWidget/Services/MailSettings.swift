@@ -1,5 +1,22 @@
 import Foundation
 
+enum MailBodyFormat: String, Sendable, CaseIterable {
+    case html = "HTML"
+    case text = "Text"
+}
+
+enum MailFormatPolicy: String, Sendable, CaseIterable {
+    case automatic, html, text
+
+    func resolve(_ original: MailMessage?) -> MailBodyFormat {
+        switch self {
+        case .automatic: original?.bodyFormat ?? .html
+        case .html: .html
+        case .text: .text
+        }
+    }
+}
+
 /// When opening a message marks it as read.
 enum MailMarkReadPolicy: String, CaseIterable, Identifiable, Sendable {
     case onOpen
@@ -57,6 +74,7 @@ struct MailSettings: Equatable, Sendable {
     var groupByConversation = true
     /// The popover list and the menu bar count show mail from people only.
     var peopleOnly = true
+    var formatPolicy: MailFormatPolicy = .automatic
     var notifyMode: MailNotifyMode = .off
     /// Two-finger swipes on a list row: to the left deletes, to the right marks read or unread.
     var swipeActionsEnabled = true
@@ -77,6 +95,7 @@ struct MailSettings: Equatable, Sendable {
         static let bundleAutomated = "mailBundleBySender"
         static let groupByConversation = "mailGroupByConversation"
         static let peopleOnly = "mailPeopleOnly"
+        static let formatPolicy = "mailFormatPolicy"
         static let notifyMode = "mailNotifyMode"
         static let swipeActions = "mailSwipeActionsEnabled"
     }
@@ -100,6 +119,7 @@ struct MailSettings: Equatable, Sendable {
             settings.groupByConversation = defaults.bool(forKey: Key.groupByConversation)
         }
         if defaults.object(forKey: Key.peopleOnly) != nil { settings.peopleOnly = defaults.bool(forKey: Key.peopleOnly) }
+        settings.formatPolicy = defaults.string(forKey: Key.formatPolicy).flatMap(MailFormatPolicy.init(rawValue:)) ?? .automatic
         if let raw = defaults.string(forKey: Key.notifyMode), let mode = MailNotifyMode(rawValue: raw) { settings.notifyMode = mode }
         if defaults.object(forKey: Key.swipeActions) != nil { settings.swipeActionsEnabled = defaults.bool(forKey: Key.swipeActions) }
         return settings
@@ -116,6 +136,7 @@ struct MailSettings: Equatable, Sendable {
         defaults.set(bundleAutomated, forKey: Key.bundleAutomated)
         defaults.set(groupByConversation, forKey: Key.groupByConversation)
         defaults.set(peopleOnly, forKey: Key.peopleOnly)
+        defaults.set(formatPolicy.rawValue, forKey: Key.formatPolicy)
         defaults.set(notifyMode.rawValue, forKey: Key.notifyMode)
         defaults.set(swipeActionsEnabled, forKey: Key.swipeActions)
     }

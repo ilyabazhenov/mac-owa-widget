@@ -124,9 +124,13 @@ final class MCPServerService: ObservableObject {
     @Published var canSendMail: Bool {
         didSet {
             guard canSendMail != oldValue else { return }
+            if !canSendMail { canAttachFiles = false }
             settingsChanged()
             MCPDebugLog.log("mailSend=\(canSendMail)")
         }
+    }
+    @Published var canAttachFiles: Bool {
+        didSet { if canAttachFiles != oldValue { settingsChanged() } }
     }
     /// Marking threads read or unread (`set_mail_read`); needs `canReadMail`.
     @Published var canOrganizeMail: Bool {
@@ -186,6 +190,7 @@ final class MCPServerService: ObservableObject {
         canRespondMeetings = settings.respondMeetings
         canReadMail = settings.mailRead
         canSendMail = settings.mailRead && settings.mailSend
+        canAttachFiles = settings.isOn(.attachFiles)
         canOrganizeMail = settings.mailRead && settings.mailOrganize
         canArrangeMail = settings.mailRead && settings.mailArrange
         canDownloadAttachments = settings.mailAttachments
@@ -199,6 +204,7 @@ final class MCPServerService: ObservableObject {
             askNewClients: askNewClients,
             mailRead: canReadMail,
             mailSend: canReadMail && canSendMail,
+            mailUpload: canReadMail && canSendMail && canAttachFiles,
             mailOrganize: canReadMail && canOrganizeMail,
             mailArrange: canReadMail && canArrangeMail,
             mailAttachments: canDownloadAttachments,
@@ -237,6 +243,11 @@ final class MCPServerService: ObservableObject {
             canHandOff: { [weak mailService] in mailService?.settings.enabled ?? false },
             isEnabled: { [settingsSnapshot] in settingsSnapshot.current.serverEnabled && settingsSnapshot.current.isOn(.readMail) },
             canSend: { [settingsSnapshot] in settingsSnapshot.current.isOn(.prepareMail) },
+            canAttachFiles: { [settingsSnapshot] in
+                let current = settingsSnapshot.current
+                return current.serverEnabled && current.isOn(.attachFiles)
+            },
+            formatPolicy: { [weak mailService] in mailService?.settings.formatPolicy ?? MailSettings.load().formatPolicy },
             canOrganize: { [settingsSnapshot] in settingsSnapshot.current.isOn(.markMail) },
             canArrange: { [settingsSnapshot] in settingsSnapshot.current.isOn(.arrangeMail) },
             canDownloadAttachments: { [settingsSnapshot] in settingsSnapshot.current.serverEnabled && settingsSnapshot.current.isOn(.downloadAttachments) },
