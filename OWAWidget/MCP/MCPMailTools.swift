@@ -1555,7 +1555,7 @@ final class MCPMailTools {
     }
 
     private static var attachmentsTooLarge: ToolError {
-        ToolError(.tooLarge, "The attachments come to more than \(MailOutgoing.maxAttachmentBytes / 1024 / 1024) MB, the most one email takes here. Nothing was sent; attach fewer or smaller files.")
+        ToolError(.tooLarge, "The attachments come to more than \(MailOutgoing.maxAttachmentBytes / 1_000_000) MB, the most one email takes here. Nothing was sent; attach fewer or smaller files.")
     }
 
     private func mailboxRequest(_ raw: String) throws -> AttachmentRequest {
@@ -1566,8 +1566,8 @@ final class MCPMailTools {
         guard !entry.isItemAttachment else {
             throw ToolError(.attachmentRefused, "`\(raw)` is an attached message (`attached_message: true`), not a file: it cannot be attached. Forward the email it came with instead (kind forward).")
         }
-        guard entry.size <= MailOutgoing.maxAttachmentBytes else {
-            throw ToolError(.tooLarge, "`\(entry.name)` is \(entry.size) bytes; one email takes \(MailOutgoing.maxAttachmentBytes / 1024 / 1024) MB of attachments here.")
+        guard entry.size <= MailOutgoing.maxFileBytes else {
+            throw ToolError(.tooLarge, "`\(entry.name)` is \(entry.size) bytes; one attached file can be up to \(MailOutgoing.maxFileBytes / 1_000_000) MB. Nothing was sent.")
         }
         guard calendarService.mailAccounts.contains(where: { $0.id == entry.accountID }) else {
             throw Self.unknownID("attachment_id", raw, from: from)
@@ -1604,11 +1604,11 @@ final class MCPMailTools {
             data = try await attachmentStore.data(for: id) { [weak self] in
                 guard let self else { throw CancellationError() }
                 return try await self.request(owner, context: "mcp.mail.attachment") {
-                    try await $0.mailAttachment(id: id, maxBytes: MailOutgoing.maxAttachmentBytes)
+                    try await $0.mailAttachment(id: id, maxBytes: MailOutgoing.maxFileBytes)
                 }
             }
         } catch MailError.tooLarge(let size) {
-            throw ToolError(.tooLarge, "`\(entry.name)` is \(size) bytes; one email takes \(MailOutgoing.maxAttachmentBytes / 1024 / 1024) MB of attachments here.")
+            throw ToolError(.tooLarge, "`\(entry.name)` is \(size) bytes; one attached file can be up to \(MailOutgoing.maxFileBytes / 1_000_000) MB. Nothing was sent.")
         }
         let origin: MCPOutgoingAttachment.Origin
         switch entry.source {
@@ -1643,7 +1643,7 @@ final class MCPMailTools {
             case .notRegularFile:
                 throw ToolError(.attachmentRefused, "\(raw) is not a regular file (a folder, a package or an app). Attach a file; zip a folder first. Nothing was sent.")
             case .tooLarge(let size):
-                throw ToolError(.tooLarge, "\(raw) is \(size) bytes; one email takes \(MailOutgoing.maxAttachmentBytes / 1024 / 1024) MB of attachments here.")
+                throw ToolError(.tooLarge, "\(raw) is \(size) bytes; one attached file can be up to \(MailOutgoing.maxFileBytes / 1_000_000) MB. Nothing was sent.")
             }
         } catch let failure as MCPAttachmentPathPolicy.ReadFailure {
             switch failure {

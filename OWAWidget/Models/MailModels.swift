@@ -629,7 +629,12 @@ struct MailOutgoing: Sendable, Equatable {
 
     /// The user's server takes 50 MB per message, counted after base64 (×4/3): files and
     /// pictures together get 36 MB, the rest is room for the text and the quoted history.
-    static let maxAttachmentBytes = 36 * 1024 * 1024
+    /// Decimal, as the sizes are shown.
+    static let maxAttachmentBytes = 36_000_000
+
+    /// One file is one request, and the server limits a request too: it took a 25 MB file and
+    /// refused a 30 MB one ("Maximum request length exceeded", 2026-12-21).
+    static let maxFileBytes = 25_000_000
 
     /// Files and pictures together, as they count against `maxAttachmentBytes`.
     var attachmentBytes: Int {

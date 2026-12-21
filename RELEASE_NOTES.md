@@ -4,7 +4,7 @@
 
 #### Почта
 
-- **Вложения в письмах.** Файлы прикладываются кнопкой «Прикрепить», сочетанием ⇧⌘A или перетаскиванием в окно письма, до 36 МБ на письмо. Картинка, брошенная в текст, по-прежнему встаёт в текст.
+- **Вложения в письмах.** Файлы прикладываются кнопкой «Прикрепить», сочетанием ⇧⌘A или перетаскиванием в окно письма, один файл до 25 МБ, всего до 36 МБ на письмо. Картинка, брошенная в текст, по-прежнему встаёт в текст.
 - **Пересылка без лишних файлов.** Вложения пересылаемого письма видны списком: любое можно убрать и вернуть. Если приложение не сможет надёжно найти убранный файл на сервере, письмо не уйдёт, и вы увидите ошибку.
 
 #### Встречи
@@ -29,7 +29,7 @@
 
 #### Mail
 
-- **Attachments in emails.** Attach files with the "Attach" button, ⇧⌘A or by dragging them into the email window, up to 36 MB per email. A picture dropped into the text still goes into the text.
+- **Attachments in emails.** Attach files with the "Attach" button, ⇧⌘A or by dragging them into the email window, up to 25 MB per file and 36 MB per email. A picture dropped into the text still goes into the text.
 - **Forward without the extra files.** The forwarded email's attachments are listed, and any of them can be removed and restored. If the app cannot reliably find a removed file on the server, the email is not sent and you see an error.
 
 #### Meetings

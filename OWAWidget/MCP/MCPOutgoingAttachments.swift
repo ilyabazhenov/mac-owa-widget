@@ -98,7 +98,7 @@ enum MCPAttachmentPathPolicy {
             throw Refusal.missing
         }
         guard info.st_mode & S_IFMT == S_IFREG else { throw Refusal.notRegularFile }
-        guard Int(info.st_size) <= MailOutgoing.maxAttachmentBytes else { throw Refusal.tooLarge(Int(info.st_size)) }
+        guard Int(info.st_size) <= MailOutgoing.maxFileBytes else { throw Refusal.tooLarge(Int(info.st_size)) }
         return URL(fileURLWithPath: resolved)
     }
 

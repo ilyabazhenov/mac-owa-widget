@@ -235,6 +235,25 @@ final class MailService: ObservableObject {
     static let notificationsPerCheck = 3
     static let bulkPageSize = 50
     static let markAllReadLimit = 1_000
+    /// An error for the mail windows, in the user's language. `MailError`'s own texts are English:
+    /// AI assistants read them.
+    func message(for error: Error) -> String {
+        guard let localization, let error = error as? MailError else { return error.localizedDescription }
+        switch error {
+        case .notSupported: return localization.tr("mail.error.notSupported")
+        case .notFound: return localization.tr("mail.error.notFound")
+        case .blocked(Self.blockedMessage): return localization.tr("mail.error.blocked")
+        case .blocked(let reason): return reason
+        case .serverError(let code): return localization.tr("mail.error.server", code)
+        case .tooLarge(let size):
+            return localization.tr("mail.error.attachmentTooLarge", ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+        case .messageTooLarge: return localization.tr("mail.error.messageTooLarge")
+        case .sendUncertain: return localization.tr("mail.error.sendUncertain")
+        case .recipientsUnverified: return localization.tr("mail.error.recipientsUnverified")
+        case .removedAttachmentNotFound: return localization.tr("mail.error.removedAttachmentNotFound")
+        }
+    }
+
     static let blockedMessage = "Sync is paused until the password or the server certificate is confirmed in OWA Widget; mail makes no requests meanwhile."
 
     @Published private(set) var settings: MailSettings
@@ -544,7 +563,7 @@ final class MailService: ObservableObject {
             }
         } catch {
             report(error, context: "mail.checkInbox")
-            checkState = .failed(error.localizedDescription)
+            checkState = .failed(message(for: error))
         }
     }
 

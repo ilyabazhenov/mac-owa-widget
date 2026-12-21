@@ -1015,6 +1015,7 @@
 "mail.compose.attach.help" = "Attach files (⇧⌘A)";
 "mail.compose.attachments.total" = "Attachments (%1$d): %2$@ of %3$@";
 "mail.compose.attachments.tooLarge" = "More than the server takes: remove some files.";
+"mail.compose.attachments.fileTooLarge" = "One file can be up to %1$@: %2$@";
 "mail.compose.attachments.unreadable" = "Could not read: %@";
 "mail.compose.attachments.preview" = "Preview";
 "mail.compose.attachments.restore" = "Restore";
@@ -1039,3 +1040,14 @@
 "mcp.mail.confirm.files.mismatch" = "The extension does not match the contents: the file poses as another kind.";
 "mcp.mail.confirm.files.external.disk" = "A file from your Mac will leave the organization.";
 "mcp.mail.confirm.files.external.mailbox" = "An attachment from mail will leave the organization: %@";
+
+/* Mail errors in the mail and compose windows */
+"mail.error.notSupported" = "Mail is not available for this account.";
+"mail.error.notFound" = "The message was not found: it may have been moved or deleted.";
+"mail.error.blocked" = "Sync is paused: confirm the password or the server certificate in OWA Widget. Mail does not load until then.";
+"mail.error.server" = "Exchange error: %@";
+"mail.error.attachmentTooLarge" = "The attachment is too large: %@.";
+"mail.error.messageTooLarge" = "Not sent: the email is larger than the server takes. Remove some attachments and try again.";
+"mail.error.sendUncertain" = "The connection broke while sending: the email may have gone out. Check Sent Items before sending again.";
+"mail.error.recipientsUnverified" = "Not sent: Exchange did not list every recipient. Check them in OWA.";
+"mail.error.removedAttachmentNotFound" = "Not sent: a file you removed was not found on the server and would have gone out. Restore it, or forward the email from OWA.";

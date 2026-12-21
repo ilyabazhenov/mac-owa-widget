@@ -32,6 +32,8 @@ final class MailComposeModel: ObservableObject {
     @Published private(set) var removedOriginalIDs: Set<String> = []
     /// Files picked or dropped that could not be read, by name.
     @Published private(set) var unreadableFiles: [String] = []
+    /// Files picked or dropped that are over the limit for one file, by name: not attached.
+    @Published private(set) var oversizedFiles: [String] = []
     @Published private(set) var phase: Phase = .editing
     @Published private(set) var suggestions: [ResolvedAttendee] = []
     @Published var suggestionField: Field?
@@ -114,7 +116,8 @@ final class MailComposeModel: ObservableObject {
 
     var attachmentsTooLarge: Bool { attachmentBytes > MailOutgoing.maxAttachmentBytes }
 
-    var showsAttachmentStrip: Bool { !attachments.isEmpty || !originalAttachments.isEmpty || !unreadableFiles.isEmpty }
+    var showsAttachmentStrip: Bool { !attachments.isEmpty || !originalAttachments.isEmpty
+        || !unreadableFiles.isEmpty || !oversizedFiles.isEmpty }
 
     var canSend: Bool {
         !isLocked && invalidRecipients.isEmpty && !to.isEmpty && !imagesTooLarge && !attachmentsTooLarge
@@ -273,6 +276,7 @@ final class MailComposeModel: ObservableObject {
             let outcome = await MailComposeFileReader.read(urls)
             attachments += outcome.attachments
             unreadableFiles = outcome.failed
+            oversizedFiles = outcome.tooLarge
         }
     }
 
@@ -351,7 +355,7 @@ final class MailComposeModel: ObservableObject {
                 _ = try await service.saveDraft(outgoing)
                 phase = .done(outgoing.kind, sent: false)
             } catch {
-                phase = .failed(error.localizedDescription)
+                phase = .failed(service.message(for: error))
             }
         }
     }
@@ -369,7 +373,7 @@ final class MailComposeModel: ObservableObject {
                 phase = .review(prepared)
             }
         } catch {
-            phase = .failed(error.localizedDescription)
+            phase = .failed(service.message(for: error))
         }
     }
 
@@ -382,7 +386,7 @@ final class MailComposeModel: ObservableObject {
                 try await service.sendPrepared(prepared)
                 phase = .done(prepared.outgoing.kind, sent: true)
             } catch {
-                phase = .failed(error.localizedDescription)
+                phase = .failed(service.message(for: error))
             }
         }
     }

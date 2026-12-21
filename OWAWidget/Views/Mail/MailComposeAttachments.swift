@@ -17,6 +17,8 @@ enum MailComposeFileReader {
         var attachments: [MailComposeAttachment] = []
         /// Names that could not be read (a folder, no permission, gone).
         var failed: [String] = []
+        /// Names of files over `MailOutgoing.maxFileBytes`.
+        var tooLarge: [String] = []
     }
 
     static func read(_ urls: [URL]) async -> Outcome {
@@ -24,8 +26,11 @@ enum MailComposeFileReader {
             var outcome = Outcome()
             for url in urls {
                 let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                if values?.isRegularFile == true, (values?.fileSize ?? 0) > MailOutgoing.maxFileBytes {
+                    outcome.tooLarge.append(url.lastPathComponent)
+                    continue
+                }
                 guard values?.isRegularFile == true,
-                      (values?.fileSize ?? 0) <= MailOutgoing.maxAttachmentBytes,
                       let data = try? Data(contentsOf: url, options: .mappedIfSafe)
                 else {
                     outcome.failed.append(url.lastPathComponent)
@@ -68,6 +73,15 @@ struct MailComposeAttachmentStrip: View {
                 .foregroundStyle(model.attachmentsTooLarge ? Color.red : Color.secondary)
                 if model.attachmentsTooLarge {
                     Text(localization.tr("mail.compose.attachments.tooLarge")).foregroundStyle(.red)
+                }
+                if !model.oversizedFiles.isEmpty {
+                    Text(localization.tr(
+                        "mail.compose.attachments.fileTooLarge",
+                        ByteCountFormatter.string(fromByteCount: Int64(MailOutgoing.maxFileBytes), countStyle: .file),
+                        model.oversizedFiles.joined(separator: ", ")
+                    ))
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
                 }
                 if !model.unreadableFiles.isEmpty {
                     Text(localization.tr("mail.compose.attachments.unreadable", model.unreadableFiles.joined(separator: ", ")))

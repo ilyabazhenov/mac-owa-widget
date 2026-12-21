@@ -422,7 +422,9 @@ extension OWAClient {
     /// With pasted pictures or files the message is always saved first, they are attached to the
     /// draft and only then is it sent: a reply or a forward cannot carry them in `CreateItem`.
     private func createMessage(_ outgoing: MailOutgoing) async throws -> MailItemRef? {
-        guard outgoing.attachmentBytes <= MailOutgoing.maxAttachmentBytes else { throw MailError.messageTooLarge }
+        guard outgoing.attachmentBytes <= MailOutgoing.maxAttachmentBytes,
+              outgoing.attachments.allSatisfy({ $0.data.count <= MailOutgoing.maxFileBytes })
+        else { throw MailError.messageTooLarge }
         var draft = outgoing
         if outgoing.needsDraftFirst { draft.send = false }
         let created = try await preferringOWA("Mail CreateItem") {
