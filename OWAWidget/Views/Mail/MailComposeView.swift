@@ -24,6 +24,27 @@ final class MailComposeModel: ObservableObject {
     @Published var ccInput = ""
     @Published var subject: String
     @Published var body: RichText
+    @Published var htmlSource: String?
+    @Published private(set) var format: MailBodyFormat
+    private var preservedHTML: (body: RichText, source: String?, plain: String)?
+    let signature: MCPMailHTML?
+    let signatureUnavailable: Bool
+
+    func selectFormat(_ next: MailBodyFormat) {
+        guard !isLocked, next != format, bodyImages.isEmpty, validBody else { return }
+        if next == .text {
+            let plain = formattedBody?.text ?? body.plainText
+            preservedHTML = (body, htmlSource, plain)
+            body = RichText(plain: plain)
+            htmlSource = nil
+        } else if let saved = preservedHTML, saved.plain == body.text {
+            body = saved.body
+            htmlSource = saved.source
+        }
+        format = next
+    }
+    var formattedBody: MCPMailHTML? { htmlSource.flatMap { try? MCPMailHTML($0) } }
+    var validBody: Bool { htmlSource == nil || formattedBody != nil }
     /// Pictures pasted into `body`, in the order of its U+FFFC marks.
     @Published var bodyImages: [MailInlineImage] = []
     /// Files attached, in order.
@@ -60,6 +81,23 @@ final class MailComposeModel: ObservableObject {
         cc = request.cc
         subject = request.subject
         body = RichText(plain: request.body)
+        let initialFormat = request.bodyFormat ?? .html
+        format = initialFormat
+        htmlSource = initialFormat == .html ? request.htmlSource : nil
+        if initialFormat == .text, let originalSource = request.htmlSource {
+            preservedHTML = (RichText(plain: request.body), originalSource, request.body)
+        }
+        // MCP handoffs already contain the signature the user saw, or explicitly opted out.
+        do {
+            if request.bodyFormat == nil, let id = service.account?.id {
+                let source = try MailSignature.load(id)
+                signature = source.isEmpty ? nil : try MCPMailHTML(source)
+            } else { signature = nil }
+            signatureUnavailable = false
+        } catch {
+            signature = nil
+            signatureUnavailable = true
+        }
         defaultSubject = request.subject
         if !request.attachmentFiles.isEmpty { addFiles(request.attachmentFiles) }
         if let original = request.original {
@@ -117,7 +155,7 @@ final class MailComposeModel: ObservableObject {
     var showsAttachmentStrip: Bool { !attachments.isEmpty || !originalAttachments.isEmpty || !unreadableFiles.isEmpty }
 
     var canSend: Bool {
-        !isLocked && invalidRecipients.isEmpty && !to.isEmpty && !imagesTooLarge && !attachmentsTooLarge
+        validBody && !isLocked && invalidRecipients.isEmpty && !to.isEmpty && !imagesTooLarge && !attachmentsTooLarge
             && toInput.trimmingCharacters(in: .whitespaces).isEmpty && ccInput.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
@@ -309,6 +347,9 @@ final class MailComposeModel: ObservableObject {
             cc: cc,
             subject: keepServerSubject ? "" : trimmedSubject,
             body: body,
+            formattedBody: formattedBody,
+            bodyFormat: format,
+            signature: signature,
             send: send,
             inlineImages: bodyImages,
             attachments: attachments.map(\.file),
@@ -343,7 +384,7 @@ final class MailComposeModel: ObservableObject {
     func saveDraft() {
         commit(.to)
         commit(.cc)
-        guard invalidRecipients.isEmpty, !imagesTooLarge, !attachmentsTooLarge else { return }
+        guard validBody, invalidRecipients.isEmpty, !imagesTooLarge, !attachmentsTooLarge else { return }
         let outgoing = outgoing(send: false)
         phase = .sending
         Task {
@@ -483,8 +524,12 @@ struct MailComposeView: View {
             .padding(.vertical, 9)
             Divider()
             HStack(spacing: 8) {
-                RichTextToolbar(controller: editorController)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                MailFormatPicker(format: Binding(get: { model.format }, set: model.selectFormat), localization: localization)
+                    .disabled(!model.bodyImages.isEmpty || !model.validBody)
+                if model.format == .html && model.htmlSource == nil {
+                    RichTextToolbar(controller: editorController)
+                }
+                Spacer(minLength: 0)
                 Button(action: pickFiles) {
                     Label(localization.tr("mail.compose.attach"), systemImage: "paperclip")
                         .font(.app(.footnote))
@@ -520,14 +565,36 @@ struct MailComposeView: View {
                     MailComposeAttachmentStrip(model: model)
                         .onDrop(of: [.fileURL], isTargeted: nil, perform: dropFiles)
                 }
-                // Moving into the text closes a recipient dropdown, as moving to another field does.
-                RichTextEditor(text: $model.body, images: $model.bodyImages, controller: editorController, onFocus: {
-                    model.dismissSuggestions()
-                    expandedField = nil
-                    // Or a click back into the same recipient field would change nothing.
-                    focusedField = nil
-                }, onFiles: { model.addFiles($0) })
+                if model.signatureUnavailable { warning(localization.tr("mail.format.noSignature")) }
+                if !model.bodyImages.isEmpty { Text(localization.tr("mail.format.images")).font(.app(.footnote)) }
+                if model.format == .text {
+                    TextEditor(text: Binding(get: { model.body.text }, set: { model.body = RichText(plain: $0) }))
+                        .font(.system(size: 15))
+                        .disabled(model.isLocked)
+                } else if let source = Binding($model.htmlSource) {
+                    TextEditor(text: source)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 65)
+                        .disabled(model.isLocked)
+                    if let formatted = model.formattedBody {
+                        ScrollView { MailHTMLPreview(bodyHTML: formatted) }.frame(minHeight: 75)
+                    } else {
+                        Text(localization.tr("mail.compose.invalidHTML")).foregroundStyle(.red)
+                    }
+                } else {
+                    RichTextEditor(text: $model.body, images: $model.bodyImages, controller: editorController, onFocus: {
+                        model.dismissSuggestions()
+                        expandedField = nil
+                        focusedField = nil
+                    }, onFiles: { model.addFiles($0) })
                     .frame(maxHeight: .infinity)
+                }
+                if let signature = model.signature {
+                    ScrollView {
+                        if model.format == .html { MailHTMLPreview(bodyHTML: signature) }
+                        else { Text(verbatim: signature.text).frame(maxWidth: .infinity, alignment: .leading) }
+                    }.frame(maxHeight: 88)
+                }
                 if let original = model.request.original, model.request.kind != .new {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
@@ -828,6 +895,7 @@ struct MailComposeView: View {
                 reviewFooter(prepared)
             default:
                 Button(localization.tr("mail.compose.saveDraft")) { model.saveDraft() }
+                    .disabled(!model.validBody)
                 if case .failed(let message) = model.phase {
                     Text(message).font(.app(.footnote)).foregroundStyle(.red).lineLimit(2)
                 }

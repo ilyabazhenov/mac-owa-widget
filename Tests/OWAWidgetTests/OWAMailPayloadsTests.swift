@@ -219,6 +219,22 @@ final class OWAMailPayloadsTests: XCTestCase {
         XCTAssertTrue(to < ref && ref < body)
     }
 
+    func testPlainBodiesAndSignaturesForBothTransports() throws {
+        for kind in [MailOutgoing.Kind.new, .reply, .replyAll, .forward] {
+            let item = MailOutgoing(kind: kind, reference: kind == .new ? nil : MailItemRef(id: "id", changeKey: "key"),
+                                    to: ["test@example.org"], cc: [], subject: "Test", body: "A & B < C",
+                                    bodyFormat: .text, signature: try MCPMailHTML("<b>Name</b>"))
+            let soap = OWAMailPayloads.createMessageSOAP(item)
+            XCTAssertTrue(soap.contains("BodyType=\"Text\"><![CDATA[A & B < C\n\nName]]>"))
+            let json = OWAMailPayloads.createMessageJSON(item, timeZoneID: "UTC")
+            let container = try XCTUnwrap(json["Body"] as? [String: Any])
+            let message = try XCTUnwrap((container["Items"] as? [[String: Any]])?.first)
+            let value = try XCTUnwrap(message[kind == .new ? "Body" : "NewBodyContent"] as? [String: Any])
+            XCTAssertEqual(value["BodyType"] as? String, "Text")
+            XCTAssertEqual(value["Value"] as? String, "A & B < C\n\nName")
+        }
+    }
+
     func testNewDraftIsSavedNotSent() {
         let soap = OWAMailPayloads.createMessageSOAP(MailOutgoing(
             kind: .new, reference: nil, to: ["a@example.com"], cc: ["b@example.com"], subject: "Plan <v2>", body: "x", send: false

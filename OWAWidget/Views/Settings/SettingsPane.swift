@@ -101,7 +101,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .mail:
             [
                 "mail.settings.enabled", "mail.settings.enabled.hint", "mail.settings.account",
-                "mail.settings.noAccount",
+                "mail.settings.noAccount", "mail.settings.signature", "mail.settings.signatureHint", "mail.settings.signatureError",
                 "mail.settings.section.popover", "mail.settings.popoverSection", "mail.settings.popoverSection.hint",
                 "mail.settings.menuBarBadge", "mail.settings.peopleOnly", "mail.settings.peopleOnly.hint",
                 "mail.settings.notify", "mail.settings.poll", "mail.settings.poll.hint", "mail.settings.section.reading",

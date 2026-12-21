@@ -501,7 +501,22 @@ enum OWAMailPayloads {
     /// nothing the user typed is interpreted as markup. Each U+FFFC becomes the next of
     /// `inlineImages` by its `cid:`; one with no picture left is dropped.
     static func outgoingBodyHTML(_ body: RichText, inlineImages: [MailInlineImage] = []) -> String {
-        let fragment = RichTextHTML.fragment(body, inlineImages: inlineImages)
+        wrappedHTML(RichTextHTML.fragment(body, inlineImages: inlineImages))
+    }
+
+    private static func messageBody(_ outgoing: MailOutgoing) -> String {
+        if outgoing.bodyFormat == .text {
+            return outgoing.body.text + (outgoing.signature.map { "\n\n" + $0.text } ?? "")
+        }
+        if let signature = outgoing.signature {
+            let fragment = outgoing.formattedBody?.fragment ?? RichTextHTML.fragment(outgoing.body, inlineImages: outgoing.inlineImages)
+            return wrappedHTML(fragment + "<br><br>" + signature.fragment)
+        }
+        if let formatted = outgoing.formattedBody { return wrappedHTML(formatted.fragment) }
+        return outgoingBodyHTML(outgoing.body, inlineImages: outgoing.inlineImages)
+    }
+
+    private static func wrappedHTML(_ fragment: String) -> String {
         let inner = fragment == "<div><br></div>" ? "<br>" : fragment
         return "<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"></head>"
             + "<body dir=\"auto\"><div style=\"font-family: Calibri, Arial, sans-serif; font-size: 11pt;\">\(inner)</div></body></html>"
@@ -523,7 +538,7 @@ enum OWAMailPayloads {
     static func createMessageSOAP(_ outgoing: MailOutgoing) -> String {
         let disposition = outgoing.send ? "SendAndSaveCopy" : "SaveOnly"
         let savedFolder = outgoing.send ? "sentitems" : "drafts"
-        let html = outgoingBodyHTML(outgoing.body, inlineImages: outgoing.inlineImages).replacingOccurrences(of: "]]>", with: "]] >")
+        let html = messageBody(outgoing).replacingOccurrences(of: "]]>", with: "]]]]><![CDATA[>")
         let subject = outgoing.subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let subjectXML = subject.isEmpty ? "" : "<t:Subject>\(OWACreateCalendarEventPayload.escapeXML(subject))</t:Subject>"
         let recipients = recipientsXML("ToRecipients", outgoing.to) + recipientsXML("CcRecipients", outgoing.cc)
@@ -531,7 +546,7 @@ enum OWAMailPayloads {
         let itemXML: String
         if outgoing.kind == .new || outgoing.reference == nil {
             itemXML = """
-            <t:Message>\(subjectXML)<t:Body BodyType="HTML"><![CDATA[\(html)]]></t:Body>\(recipients)</t:Message>
+            <t:Message>\(subjectXML)<t:Body BodyType="\(outgoing.bodyFormat.rawValue)"><![CDATA[\(html)]]></t:Body>\(recipients)</t:Message>
             """
         } else {
             let element: String = switch outgoing.kind {
@@ -543,7 +558,7 @@ enum OWAMailPayloads {
             let changeKey = ref.changeKey.map { #" ChangeKey="\#(OWACreateCalendarEventPayload.escapeXML($0))""# } ?? ""
             itemXML = """
             <t:\(element)>\(subjectXML)\(recipients)<t:ReferenceItemId Id="\(OWACreateCalendarEventPayload.escapeXML(ref.id))"\(changeKey)/>\
-            <t:NewBodyContent BodyType="HTML"><![CDATA[\(html)]]></t:NewBodyContent></t:\(element)>
+            <t:NewBodyContent BodyType="\(outgoing.bodyFormat.rawValue)"><![CDATA[\(html)]]></t:NewBodyContent></t:\(element)>
             """
         }
 
@@ -686,20 +701,19 @@ enum OWAMailPayloads {
         addresses.map { ["EmailAddress": $0, "RoutingType": "SMTP", "MailboxType": "Mailbox"] }
     }
 
-    private static func htmlBody(_ html: String) -> [String: Any] {
-        ["__type": "BodyContentType:#Exchange", "BodyType": "HTML", "Value": html]
+    private static func exchangeBody(_ outgoing: MailOutgoing) -> [String: Any] {
+        ["__type": "BodyContentType:#Exchange", "BodyType": outgoing.bodyFormat.rawValue, "Value": messageBody(outgoing)]
     }
 
     /// `CreateItem` for a new message, a reply, a reply-all or a forward, as `createMessageSOAP`.
     /// Sent mail goes to Sent Items and a saved one to Drafts by default, as in OWA's own request.
     static func createMessageJSON(_ outgoing: MailOutgoing, timeZoneID: String) -> [String: Any] {
-        let html = outgoingBodyHTML(outgoing.body, inlineImages: outgoing.inlineImages)
         let subject = outgoing.subject.trimmingCharacters(in: .whitespacesAndNewlines)
         var item: [String: Any]
         if outgoing.kind == .new || outgoing.reference == nil {
             item = [
                 "__type": "Message:#Exchange",
-                "Body": htmlBody(html),
+                "Body": exchangeBody(outgoing),
                 "Importance": "Normal",
                 "Sensitivity": "Normal",
                 "IsDeliveryReceiptRequested": false,
@@ -714,7 +728,7 @@ enum OWAMailPayloads {
             item = [
                 "__type": "\(type):#Exchange",
                 "ReferenceItemId": itemID(outgoing.reference!),
-                "NewBodyContent": htmlBody(html),
+                "NewBodyContent": exchangeBody(outgoing),
             ]
         }
         // An empty subject keeps the server's RE:/FW:, no recipients keep a reply's own.

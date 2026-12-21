@@ -599,6 +599,11 @@ enum MailFlagStatus: String, Sendable {
     case complete = "Complete"
 }
 
+enum MailBodyFormat: String, Sendable {
+    case html = "HTML"
+    case text = "Text"
+}
+
 /// An outgoing message as the user (or the confirmation panel) approved it.
 struct MailOutgoing: Sendable, Equatable {
     enum Kind: String, Sendable, Equatable {
@@ -614,9 +619,12 @@ struct MailOutgoing: Sendable, Equatable {
     var to: [String]
     var cc: [String]
     var subject: String
-    /// The text typed by the user, sent as HTML (`RichTextHTML`). Each U+FFFC marks where the
+    /// The text typed by the user. Each U+FFFC marks where the
     /// next of `inlineImages` goes, as in the editor's text.
     var body: RichText
+    var formattedBody: MCPMailHTML? = nil
+    var bodyFormat: MailBodyFormat = .html
+    var signature: MCPMailHTML? = nil
     /// `false` keeps it in Drafts instead of sending.
     var send: Bool = true
     /// Pictures pasted into the text, in order: inline attachments referenced by `cid:`.

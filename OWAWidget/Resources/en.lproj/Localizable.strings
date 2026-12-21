@@ -679,6 +679,10 @@
 "mail.popover.failed" = "Could not check mail";
 "mail.settings.enabled" = "Exchange mail in OWA Widget";
 "mail.settings.enabled.hint" = "The mail window and the unread count. Messages are never stored on disk; reading happens over the same connection as the calendar.";
+"mail.settings.signature" = "Outgoing mail signature";
+"mail.settings.signatureHint" = "Example: <b>Name</b><br>Title";
+"mail.settings.signatureError" = "Signature unavailable or not saved. Check the markup and length (up to 4000 characters).";
+"mail.compose.invalidHTML" = "Invalid HTML markup";
 "mail.settings.noAccount" = "Mail needs an Exchange account (Settings → Accounts).";
 "mail.settings.account" = "Account";
 "mail.settings.section.popover" = "In the popover and menu bar";
@@ -1039,3 +1043,7 @@
 "mcp.mail.confirm.files.mismatch" = "The extension does not match the contents: the file poses as another kind.";
 "mcp.mail.confirm.files.external.disk" = "A file from your Mac will leave the organization.";
 "mcp.mail.confirm.files.external.mailbox" = "An attachment from mail will leave the organization: %@";
+"mail.format.policy" = "Outgoing message format";
+"mail.format.short" = "Text";
+"mail.format.noSignature" = "Signature unavailable. Add it manually before sending.";
+"mail.format.images" = "Remove inline images before switching to plain text.";
