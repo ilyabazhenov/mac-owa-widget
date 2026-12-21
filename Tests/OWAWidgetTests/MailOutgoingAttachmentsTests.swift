@@ -54,9 +54,16 @@ final class MailOutgoingAttachmentsTests: XCTestCase {
         let removed = [info("o2", "scan.pdf", 200), info("o3", "scan.pdf", 300)]
         let draft = [info("d0", "logo.png", 10, inline: true), info("d1", "scan.pdf", 100), info("d2", "scan.pdf", 200), info("d3", "scan.pdf", 300)]
         XCTAssertEqual(OWAMailPayloads.matchingAttachments(removed, in: draft), ["d2", "d3"])
-        // Same names, sizes changed by the server: by order.
-        XCTAssertEqual(OWAMailPayloads.matchingAttachments([info("o", "scan.pdf", 999)], in: draft), ["d1"])
-        XCTAssertEqual(OWAMailPayloads.matchingAttachments([info("o", "other.pdf", 1)], in: draft), [])
+        XCTAssertEqual(OWAMailPayloads.matchingAttachments([], in: draft), [])
+        // Size changed by the server: by name, when no file of that name was kept.
+        let resized = [info("d4", "plan.pdf", 410), info("d5", "note.pdf", 50)]
+        XCTAssertEqual(OWAMailPayloads.matchingAttachments([info("o4", "plan.pdf", 400)], in: resized), ["d4"])
+        let twins = [info("d6", "scan.pdf", 110), info("d7", "scan.pdf", 210)]
+        XCTAssertEqual(OWAMailPayloads.matchingAttachments([info("o6", "scan.pdf", 100), info("o7", "scan.pdf", 200)], in: twins), ["d6", "d7"])
+        // One of several files of that name, or none: refused, the wrong file would go out.
+        XCTAssertNil(OWAMailPayloads.matchingAttachments([info("o", "scan.pdf", 999)], in: draft))
+        XCTAssertNil(OWAMailPayloads.matchingAttachments([info("o", "other.pdf", 1)], in: draft))
+        XCTAssertNil(OWAMailPayloads.matchingAttachments([removed[0], info("o", "other.pdf", 1)], in: draft))
     }
 
     func testTooLargeAnswers() {

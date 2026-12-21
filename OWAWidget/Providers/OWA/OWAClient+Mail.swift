@@ -535,9 +535,13 @@ extension OWAClient {
     }
 
     /// Takes off a forward's draft the copies of the original's attachments the user removed.
+    /// Throws when one of them cannot be told apart in the draft: sending would leak it.
     private func removeOriginalAttachments(_ removed: [MailAttachmentInfo], from draft: MailItemRef) async throws -> MailItemRef {
         let current = try await mailDraftForReview(draft)
-        let ids = OWAMailPayloads.matchingAttachments(removed, in: current.attachments)
+        guard let ids = OWAMailPayloads.matchingAttachments(removed, in: current.attachments) else {
+            DiagnosticLog.event("Mail DeleteAttachment: no match, removed=\(removed.count) draft=\(current.attachments.count)")
+            throw MailError.removedAttachmentNotFound
+        }
         guard !ids.isEmpty else { return current.ref }
         let updated = try await preferringOWA("Mail DeleteAttachment") {
             let json = try await owaChangeCall(

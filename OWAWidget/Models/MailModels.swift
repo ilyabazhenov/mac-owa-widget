@@ -746,11 +746,15 @@ enum MailError: LocalizedError, Equatable {
     case sendUncertain
     /// The server would not list every recipient of the draft, so it cannot be shown in full.
     case recipientsUnverified
+    /// A file the user took off a forward was not found among the draft's attachments, so it could
+    /// not be removed: the message must not go out with it.
+    case removedAttachmentNotFound
 
     var errorDescription: String? {
         switch self {
         case .sendUncertain: "The connection broke while sending: the email may have gone out. Check Sent Items before sending again."
         case .recipientsUnverified: "Exchange did not list every recipient of this email, so it was not sent. Open it in OWA to check the recipients."
+        case .removedAttachmentNotFound: "A file you removed could not be found in the forwarded email, so nothing was sent: the file would have gone out. Restore it, or forward the email from OWA."
         case .notSupported: "Mail is not available for this account"
         case .notFound: "The message was not found. It may have been moved or deleted."
         case .blocked(let reason): reason

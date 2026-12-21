@@ -1,3 +1,55 @@
+## v1.0.68 - 2026-12-21
+
+### RU
+
+#### Почта
+
+- **Вложения в письмах.** Файлы прикладываются кнопкой «Прикрепить», сочетанием ⇧⌘A или перетаскиванием в окно письма, до 36 МБ на письмо. Картинка, брошенная в текст, по-прежнему встаёт в текст.
+- **Пересылка без лишних файлов.** Вложения пересылаемого письма видны списком: любое можно убрать и вернуть. Если приложение не сможет надёжно найти убранный файл на сервере, письмо не уйдёт, и вы увидите ошибку.
+
+#### Встречи
+
+- **Свободно ли время.** У новой или перенесённой встречи в панели приглашений сказано, свободно ли это время или с чем оно пересекается, а у серии — в скольких повторениях. Встречи на весь день, отклонённые, отменённые и календари только для чтения не считаются.
+- **Отменённые встречи можно удалить.** В календарях Exchange — из панели приглашений, из карточки, корзиной при наведении или из контекстного меню, по одной или все разом. Писем никто не получит, а встреча попадёт в «Удалённые» в почте. Серия, отменённая целиком, удаляется вся.
+- **На отменённую встречу больше нельзя ответить.** Раньше кнопки ответа оставались в карточке и в письме-приглашении, и нажатие заканчивалось ошибкой Exchange.
+
+#### MCP
+
+- **`prepare_mail` прикладывает файлы.** В `attachments` передаётся файл из письма или встречи (`attachment_id`, нужна настройка «Давать скачивать вложения») или файл с Mac (`path`). Для файлов с Mac есть отдельная настройка «Давать прикладывать файлы с Mac», по умолчанию она выключена. Доступна только домашняя папка, без скрытых папок и `~/Library`, кроме облачных дисков и iCloud Drive.
+- **Вы видите, что уходит.** Панель подтверждения показывает каждый файл, откуда он, и открывает его для просмотра. Она предупреждает о программах, о файлах, чьё расширение не совпадает с содержимым, и о файлах, уходящих за пределы организации. Новый код отказа — `attachment_refused`.
+- **Пересечения в `get_changes`.** У новых приглашений и перенесённых чужих встреч есть `conflicts`. `create_meeting` и приглашения в почте считают пересечения по тем же правилам.
+
+#### Установка
+
+1. Скачайте `.zip`, распакуйте и перенесите `OWAWidget.app` в `/Applications`.
+2. Запустите приложение — дополнительных шагов не нужно.
+3. Все последующие обновления устанавливаются автоматически через кнопку «Установить» внутри приложения.
+
+### EN
+
+#### Mail
+
+- **Attachments in emails.** Attach files with the "Attach" button, ⇧⌘A or by dragging them into the email window, up to 36 MB per email. A picture dropped into the text still goes into the text.
+- **Forward without the extra files.** The forwarded email's attachments are listed, and any of them can be removed and restored. If the app cannot reliably find a removed file on the server, the email is not sent and you see an error.
+
+#### Meetings
+
+- **Is the time free?** For a new or moved meeting, the invitation panel says whether the time is free or what it overlaps, and for a series, in how many occurrences. All-day, declined and cancelled meetings and read-only calendars do not count.
+- **Cancelled meetings can be deleted.** In Exchange calendars: from the invitation panel, the meeting's card, the trash button on hover or the context menu, one at a time or all at once. Nobody gets an email, and the meeting goes to Deleted Items in mail. A series cancelled as a whole is deleted whole.
+- **A cancelled meeting can no longer be answered.** The answer buttons used to stay in the card and in the invitation email, and pressing one ended in an Exchange error.
+
+#### MCP
+
+- **`prepare_mail` attaches files.** `attachments` takes a file from an email or a meeting (`attachment_id`, needs "Let assistants download attachments") or a file from the Mac (`path`). Files from the Mac have their own switch, "Allow attaching files from the Mac", off by default. Only the home folder is open, without hidden folders and `~/Library`, except cloud drives and iCloud Drive.
+- **You see what goes out.** The confirmation panel shows each file and where it came from, and opens it for a look. It warns about programs, files whose extension does not match their contents, and files leaving the organization. The new refusal code is `attachment_refused`.
+- **Overlaps in `get_changes`.** New invitations and other people's moved meetings carry `conflicts`. `create_meeting` and invitations in mail count overlaps by the same rules.
+
+#### Installation
+
+1. Download the `.zip`, unzip it and move `OWAWidget.app` to `/Applications`.
+2. Launch the app — no extra steps needed.
+3. All subsequent updates install automatically via the "Install" button inside the app.
+
 ## v1.0.67 - 2026-12-15
 
 ### RU
