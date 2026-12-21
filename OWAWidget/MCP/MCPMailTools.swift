@@ -866,6 +866,11 @@ final class MCPMailTools {
                     break pages
                 }
                 if let since, let date = conversation.lastDelivery, date < since {
+                    // Pinned conversations come first whatever their date: newer mail follows.
+                    if conversation.isPinned {
+                        lastLooked = conversation.instanceKey
+                        continue
+                    }
                     reachedSince = true
                     break pages
                 }

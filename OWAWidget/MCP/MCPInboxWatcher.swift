@@ -25,7 +25,8 @@ enum InboxChangeDetector {
                 changes.append(MCPMailChange(kind: .updated, accountID: accountID, conversation: conversation, fields: fields))
             }
         }
-        let boundary = newPageFull ? new.compactMap(\.lastDelivery).min() : nil
+        // Pinned rows stay on the page whatever their date: they do not tell how far it reaches.
+        let boundary = newPageFull ? new.filter { !$0.isPinned }.compactMap(\.lastDelivery).min() : nil
         for conversation in old where !newIDs.contains(conversation.id) {
             if let boundary, (conversation.lastDelivery ?? .distantPast) <= boundary { continue }
             changes.append(MCPMailChange(kind: .removed, accountID: accountID, conversation: conversation))

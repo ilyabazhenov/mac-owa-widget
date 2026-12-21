@@ -18,6 +18,7 @@
 - **`prepare_mail` прикладывает файлы.** В `attachments` передаётся файл из письма или встречи (`attachment_id`, нужна настройка «Давать скачивать вложения») или файл с Mac (`path`). Для файлов с Mac есть отдельная настройка «Давать прикладывать файлы с Mac», по умолчанию она выключена. Доступна только домашняя папка, без скрытых папок и `~/Library`, кроме облачных дисков и iCloud Drive.
 - **Вы видите, что уходит.** Панель подтверждения показывает каждый файл, откуда он, и открывает его для просмотра. Она предупреждает о программах, о файлах, чьё расширение не совпадает с содержимым, и о файлах, уходящих за пределы организации. Новый код отказа — `attachment_refused`.
 - **Пересечения в `get_changes`.** У новых приглашений и перенесённых чужих встреч есть `conflicts`. `create_meeting` и приглашения в почте считают пересечения по тем же правилам.
+- **Закреплённые письма не мешают новым.** Старое закреплённое письмо обрывало `list_mail` с `since`: новых писем в ответе не было. В `get_changes` из-за него письма, вытесненные новой почтой, могли считаться удалёнными.
 
 #### Установка
 
@@ -43,6 +44,7 @@
 - **`prepare_mail` attaches files.** `attachments` takes a file from an email or a meeting (`attachment_id`, needs "Let assistants download attachments") or a file from the Mac (`path`). Files from the Mac have their own switch, "Allow attaching files from the Mac", off by default. Only the home folder is open, without hidden folders and `~/Library`, except cloud drives and iCloud Drive.
 - **You see what goes out.** The confirmation panel shows each file and where it came from, and opens it for a look. It warns about programs, files whose extension does not match their contents, and files leaving the organization. The new refusal code is `attachment_refused`.
 - **Overlaps in `get_changes`.** New invitations and other people's moved meetings carry `conflicts`. `create_meeting` and invitations in mail count overlaps by the same rules.
+- **Pinned mail no longer hides new mail.** An old pinned email used to end `list_mail` with `since` early, so newer emails were missing. In `get_changes` it could make emails pushed down by new mail count as removed.
 
 #### Installation
 

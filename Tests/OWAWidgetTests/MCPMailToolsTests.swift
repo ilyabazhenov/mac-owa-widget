@@ -679,6 +679,43 @@ final class MCPMailToolsTests: XCTestCase {
         XCTAssertNil(found["note"])
     }
 
+    /// Exchange puts pinned conversations first whatever their date: an old one must not hide the
+    /// new mail after it, and is itself left out of a list that starts at `since`.
+    func testOldPinnedConversationsDoNotHideNewerMail() async throws {
+        // 0…20 are of 14 October (Moscow), 21 and later older.
+        let list = mixedResults(30, peopleEvery: 1)
+        var old = [list[28], list[29]]
+        for index in old.indices { old[index].isPinned = true }
+        var fresh = list[5]
+        fresh.isPinned = true
+        let rest = list[0..<28].filter { $0.id != fresh.id }
+        await provider.set(conversations: old + [fresh] + rest, threads: [])
+        let expected = [fresh.id] + rest.prefix(20).map(\.id)
+
+        let found = try object(await makeTools().call(name: "list_mail", arguments: ["limit": 50, "since": "2026-10-14"], client: nil))
+        XCTAssertEqual(found["threads"]?.arrayValue?.count, expected.count)
+        XCTAssertNil(found["next_cursor"], "the first older conversation that is not pinned ends the list")
+
+        // `only` leaves out nobody here: an old pinned conversation is not one it left out.
+        await provider.setListPageSize(5)
+        let people = try object(await makeTools().call(name: "list_mail", arguments: ["limit": 50, "since": "2026-10-14", "only": "people"], client: nil))
+        XCTAssertNotNil(people["next_cursor"]?.stringValue)
+        let note = try XCTUnwrap(people["note"]?.stringValue)
+        XCTAssertTrue(note.contains("left out 0 conversations"), note)
+
+        // Page by page, nothing is lost and nothing comes twice.
+        let tools = makeTools()
+        var ids: [String] = []
+        var arguments: [String: JSONValue] = ["limit": 4, "since": "2026-10-14"]
+        for _ in 0..<12 {
+            let page = try object(await tools.call(name: "list_mail", arguments: arguments, client: nil))
+            ids += try threadIDs(page)
+            guard let cursor = page["next_cursor"] else { break }
+            arguments["cursor"] = cursor
+        }
+        XCTAssertEqual(ids, expected.map { tools.handle($0) })
+    }
+
     func testSystemsOnlySearchLeavesOutPeople() async throws {
         await provider.set(conversations: mixedResults(20, peopleEvery: 4), threads: [])
         let found = try object(await makeTools().call(name: "search_mail", arguments: ["query": "панель", "only": "systems", "limit": 10], client: nil))
