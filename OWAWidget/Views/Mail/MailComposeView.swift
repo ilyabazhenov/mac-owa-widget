@@ -30,10 +30,12 @@ final class MailComposeModel: ObservableObject {
     let signature: MCPMailHTML?
     let signatureUnavailable: Bool
 
+    var hasInlineImages: Bool { !bodyImages.isEmpty || request.original?.attachments.contains(where: \.isInline) == true }
+
     func selectFormat(_ next: MailBodyFormat) {
-        guard !isLocked, next != format, bodyImages.isEmpty, validBody else { return }
+        guard !isLocked, next != format, !hasInlineImages, validBody else { return }
         if next == .text {
-            let plain = formattedBody?.text ?? body.plainText
+            let plain = formattedBody?.text ?? body.mailPlainText
             preservedHTML = (body, htmlSource, plain)
             body = RichText(plain: plain)
             htmlSource = nil
@@ -87,9 +89,9 @@ final class MailComposeModel: ObservableObject {
         if initialFormat == .text, let originalSource = request.htmlSource {
             preservedHTML = (RichText(plain: request.body), originalSource, request.body)
         }
-        // MCP handoffs already contain the signature the user saw, or explicitly opted out.
+        // Explicit HTML handoffs already include the reviewed signature.
         do {
-            if request.bodyFormat == nil, let id = service.account?.id {
+            if request.includeSignature, let id = service.account?.id {
                 let source = try MailSignature.load(id)
                 signature = source.isEmpty ? nil : try MCPMailHTML(source)
             } else { signature = nil }
@@ -525,7 +527,8 @@ struct MailComposeView: View {
             Divider()
             HStack(spacing: 8) {
                 MailFormatPicker(format: Binding(get: { model.format }, set: model.selectFormat), localization: localization)
-                    .disabled(!model.bodyImages.isEmpty || !model.validBody)
+                    .disabled(model.hasInlineImages || !model.validBody)
+                    .help(model.hasInlineImages ? localization.tr("mail.format.images") : "")
                 if model.format == .html && model.htmlSource == nil {
                     RichTextToolbar(controller: editorController)
                 }
@@ -566,7 +569,6 @@ struct MailComposeView: View {
                         .onDrop(of: [.fileURL], isTargeted: nil, perform: dropFiles)
                 }
                 if model.signatureUnavailable { warning(localization.tr("mail.format.noSignature")) }
-                if !model.bodyImages.isEmpty { Text(localization.tr("mail.format.images")).font(.app(.footnote)) }
                 if model.format == .text {
                     TextEditor(text: Binding(get: { model.body.text }, set: { model.body = RichText(plain: $0) }))
                         .font(.system(size: 15))

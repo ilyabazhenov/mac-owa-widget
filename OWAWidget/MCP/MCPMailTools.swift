@@ -1407,12 +1407,13 @@ final class MCPMailTools {
             externalCheckAvailable: ownDomain != nil,
             canOpenDraft: canHandOff(),
             formattedBody: formatted,
-            formatChoice: choice
+            formatChoice: choice,
+            hasInlineImages: prepared.attachments.contains(where: \.isInline) || original?.attachments.contains(where: \.isInline) == true
         )
 
         panelTimes.append(now)
         let answer = await confirmer.confirm(proposal, timeout: panelTimeout)
-        let finalFormat = choice.value
+        let finalFormat = proposal.hasInlineImages ? format : choice.value
         if answer != .confirmed { discardDraft(prepared.draft, account) }
         if answer == .rejected || answer == .timedOut { lastDecline = clock() }
         switch answer {
@@ -1425,9 +1426,11 @@ final class MCPMailTools {
         case .rejected:
             return .failure(.userDeclined, "The user declined in OWA Widget. Nothing was sent; do not retry unless the user asks.")
         case .handedOff where proposal.canOpenDraft:
-            var request = MailComposeRequest(kind: kind, original: original, to: to, cc: cc, subject: shownSubject, body: visibleBody)
+            var request = MailComposeRequest(kind: kind, original: original, to: to, cc: cc, subject: shownSubject,
+                                             body: requestedFormat == .string("html") ? visibleBody : body)
             request.bodyFormat = finalFormat
-            request.htmlSource = source
+            request.htmlSource = requestedFormat == .string("html") ? source : nil
+            request.includeSignature = useSignature && request.htmlSource == nil
             if let html = original?.bodyHTML { request.originalDocument = MailHTMLDocument.document(body: html) }
             var lost: [String] = []
             for file in files {
@@ -1492,6 +1495,7 @@ final class MCPMailTools {
                     guard let saved = try await provider.mailSend(replacement) else { throw MailError.recipientsUnverified }
                     ref = saved
                 } catch {
+                    guardRef.report(error, context: "mcp.mail.replaceDraft")
                     throw ToolError(.exchangeError, "Exchange could not create the draft in the selected format. Nothing was sent.")
                 }
                 do {
@@ -1505,6 +1509,7 @@ final class MCPMailTools {
                     else { throw MailError.recipientsUnverified }
                     target = updated.ref
                 } catch {
+                    guardRef.report(error, context: "mcp.mail.reviewReplacement")
                     discardDraft(ref, account)
                     throw ToolError(.exchangeError, "The replacement draft could not be verified. Nothing was sent.")
                 }

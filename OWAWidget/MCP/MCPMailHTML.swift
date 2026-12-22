@@ -39,6 +39,14 @@ struct MCPMailHTML: Equatable, Sendable {
         var link: String?
         var nodes = 0
         private var pendingBreaks = 0
+        private var breaks = 0
+        private var visibleSegments = 0
+        private struct BlockStart {
+            let html, preview, text: String.Index
+            let visibleSegments, breaks: Int
+        }
+        private var blocks: [Int: BlockStart] = [:]
+
 
         // Paragraph margins collapse. Defer them so the last paragraph has no trailing gap.
         private func boundary(_ name: String) {
@@ -66,6 +74,10 @@ struct MCPMailHTML: Equatable, Sendable {
             guard nodes <= 1500, stack.count < 24 else { fail(parser); return }
             if stack.isEmpty, name == "root" { stack.append(name); return }
             guard !stack.isEmpty, stack.last != "br", name == "a" || attributes.isEmpty else { fail(parser); return }
+            if ["p", "div", "li", "tr", "ul", "ol", "table"].contains(name) {
+                blocks[stack.count] = BlockStart(html: html.endIndex, preview: preview.endIndex,
+                                                 text: text.endIndex, visibleSegments: visibleSegments, breaks: breaks)
+            }
             boundary(name)
             switch name {
             case "p", "div", "b", "strong", "i", "em", "u", "s", "ul", "ol", "li", "tr", "thead", "tbody":
@@ -75,7 +87,13 @@ struct MCPMailHTML: Equatable, Sendable {
                 emit("<table style=\"border-collapse:collapse\">")
             case "td", "th":
                 emit("<\(name) style=\"border:1px solid #888;padding:4px\">")
-            case "br": emit("<br>"); text += "\n"; pendingBreaks = max(0, pendingBreaks - 1)
+            case "br":
+                if visibleSegments > 0 && breaks < 2 {
+                    emit("<br>")
+                    text += "\n"
+                    breaks += 1
+                    pendingBreaks = max(0, pendingBreaks - 1)
+                }
             case "a":
                 guard link == nil, attributes.count == 1, let href = attributes["href"],
                       href.utf8.count <= 2048, href.utf8.allSatisfy({ (33...126).contains($0) }),
@@ -92,6 +110,10 @@ struct MCPMailHTML: Equatable, Sendable {
         func parser(_ parser: XMLParser, foundCharacters string: String) {
             guard stack.last != "br" else { fail(parser); return }
             let value = string.replacingOccurrences(of: "\u{00a0}", with: " ")
+            if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                visibleSegments += 1
+                breaks = 0
+            } else if breaks > 0 || pendingBreaks > 0 || visibleSegments == 0 { return }
             if link != nil { linkLabel += value }
             appendText(value)
             emit(RichTextHTML.escape(value))
@@ -100,8 +122,17 @@ struct MCPMailHTML: Equatable, Sendable {
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
             guard stack.popLast() == name else { fail(parser); return }
             if name == "root" || name == "br" { return }
+            // Drop visually empty blocks, including nested markup and whitespace entities.
+            if let start = blocks.removeValue(forKey: stack.count), start.visibleSegments == visibleSegments {
+                html.removeSubrange(start.html...)
+                preview.removeSubrange(start.preview...)
+                text.removeSubrange(start.text...)
+                breaks = start.breaks
+                return
+            }
             emit("</\(name)>")
             if name == "a", let destination = link {
+                guard !linkLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { fail(parser); return }
                 // A friendly label must never conceal the actual destination in the preview.
                 if linkLabel != destination {
                     appendText(" (\(destination))")

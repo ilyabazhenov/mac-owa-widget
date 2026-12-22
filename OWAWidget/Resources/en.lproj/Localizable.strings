@@ -680,7 +680,7 @@
 "mail.settings.enabled" = "Exchange mail in OWA Widget";
 "mail.settings.enabled.hint" = "The mail window and the unread count. Messages are never stored on disk; reading happens over the same connection as the calendar.";
 "mail.settings.signature" = "Outgoing mail signature";
-"mail.settings.signatureHint" = "Example: <b>Name</b><br>Title";
+"mail.settings.signatureHint" = "Enter your signature using the formatting toolbar above.";
 "mail.settings.signatureError" = "Signature unavailable or not saved. Check the markup and length (up to 4000 characters).";
 "mail.compose.invalidHTML" = "Invalid HTML markup";
 "mail.settings.noAccount" = "Mail needs an Exchange account (Settings → Accounts).";
@@ -1046,4 +1046,5 @@
 "mail.format.policy" = "Outgoing message format";
 "mail.format.short" = "Text";
 "mail.format.noSignature" = "Signature unavailable. Add it manually before sending.";
-"mail.format.images" = "Remove inline images before switching to plain text.";
+"mail.files.scroll" = "Scroll through the files and check the warnings";
+"mail.format.images" = "Format switching is unavailable for messages with inline images.";

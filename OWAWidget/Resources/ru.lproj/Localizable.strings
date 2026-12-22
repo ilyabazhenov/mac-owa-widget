@@ -680,8 +680,8 @@
 "mail.settings.enabled" = "Почта Exchange в OWA Widget";
 "mail.settings.enabled.hint" = "Окно почты и счётчик непрочитанных. Письма не сохраняются на диск; чтение идёт тем же подключением, что и календарь.";
 "mail.settings.signature" = "Подпись для исходящих писем";
-"mail.settings.signatureHint" = "Например, <b>Имя</b><br>Должность";
-"mail.settings.signatureError" = "Подпись не сохранена. Проверь разметку и длину (до 4000 символов).";
+"mail.settings.signatureHint" = "Введите подпись. Для форматирования используйте панель выше.";
+"mail.settings.signatureError" = "Подпись не сохранена. Проверьте разметку и длину (до 4000 символов).";
 "mail.compose.invalidHTML" = "Некорректная HTML-разметка";
 "mail.settings.noAccount" = "Для почты нужен аккаунт Exchange (Настройки → Аккаунты).";
 "mail.settings.account" = "Аккаунт";
@@ -1045,5 +1045,6 @@
 "mcp.mail.confirm.files.external.mailbox" = "Вложение из почты уйдёт за пределы организации: %@";
 "mail.format.policy" = "Формат исходящих писем";
 "mail.format.short" = "Текст";
-"mail.format.noSignature" = "Не удалось загрузить подпись. Перед отправкой добавь её вручную.";
-"mail.format.images" = "Чтобы перейти к простому тексту, сначала убери встроенные изображения.";
+"mail.format.noSignature" = "Не удалось загрузить подпись. Перед отправкой добавьте её вручную.";
+"mail.files.scroll" = "Прокрутите список вложений и проверьте предупреждения";
+"mail.format.images" = "В письме есть встроенные изображения. Смена формата недоступна.";

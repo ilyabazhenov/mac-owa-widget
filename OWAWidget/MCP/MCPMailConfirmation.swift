@@ -40,6 +40,7 @@ struct MCPMailProposal: Equatable, Sendable {
     var canOpenDraft = true
     var formattedBody: MCPMailHTML? = nil
     var formatChoice: MCPMailFormatSelection?
+    var hasInlineImages = false
 
     var recipients: [Recipient] { to + cc }
     var hasDiskFiles: Bool { attachments.contains(where: \.isFromDisk) }
@@ -189,7 +190,9 @@ struct MCPMailConfirmationView: View {
         return CGSize(width: min(width, screen.width - 32), height: min(850, screen.height - 32))
     }
 
-    private var bodyBoxHeight: CGFloat { max(100, limits.height - 330) }
+    @State private var filesHeight: CGFloat = 0
+    private var filesBoxHeight: CGFloat { min(ceil(filesHeight), limits.height * 0.4) }
+    private var bodyBoxHeight: CGFloat { max(60, limits.height - 330 - filesBoxHeight) }
 
     static func lineCount(_ text: String) -> Int {
         text.isEmpty ? 0 : text.split(separator: "\n", omittingEmptySubsequences: false).count
@@ -233,7 +236,8 @@ struct MCPMailConfirmationView: View {
                                 .foregroundStyle(.secondary)
                             Spacer()
                             MailFormatPicker(format: $formatChoice.value, localization: localization)
-                                .disabled(!armed)
+                                .disabled(!armed || proposal.hasInlineImages)
+                                .help(proposal.hasInlineImages ? localization.tr("mail.format.images") : "")
                         }
                         ScrollView {
                             Group {
@@ -269,13 +273,6 @@ struct MCPMailConfirmationView: View {
                         .font(.app(.caption))
                         .foregroundStyle(.secondary)
                     }
-                    if !proposal.attachments.isEmpty {
-                        MCPMailAttachmentsBlock(proposal: proposal, localization: localization, onPreview: onPreview)
-                    }
-                    if !proposal.forwardedAttachments.isEmpty {
-                        note(localization.tr("mcp.mail.confirm.attachments", proposal.forwardedAttachments.count, proposal.forwardedAttachments.joined(separator: ", ")),
-                             icon: "paperclip", color: .orange)
-                    }
                     if proposal.original != nil {
                         note(localization.tr("mcp.mail.confirm.quoted"), icon: "text.quote")
                     }
@@ -285,8 +282,35 @@ struct MCPMailConfirmationView: View {
                     Color.clear.preference(key: MailContentHeightKey.self, value: proxy.size.height)
                 })
             }
-            .frame(height: min(limits.height - 74, max(220, ceil(contentHeight))))
+            .frame(height: min(limits.height - 100 - filesBoxHeight, max(160, ceil(contentHeight))))
             .onPreferenceChange(MailContentHeightKey.self) { contentHeight = $0 }
+
+            if !proposal.attachments.isEmpty || !proposal.forwardedAttachments.isEmpty {
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !proposal.attachments.isEmpty {
+                            MCPMailAttachmentsBlock(proposal: proposal, localization: localization, onPreview: onPreview)
+                        }
+                        if !proposal.forwardedAttachments.isEmpty {
+                            note(localization.tr("mcp.mail.confirm.attachments", proposal.forwardedAttachments.count,
+                                                 proposal.forwardedAttachments.joined(separator: ", ")),
+                                 icon: "paperclip", color: .orange)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(key: MailFilesHeightKey.self, value: proxy.size.height)
+                    })
+                }
+                .frame(height: max(1, filesBoxHeight))
+                .onPreferenceChange(MailFilesHeightKey.self) { filesHeight = $0 }
+                if filesHeight > filesBoxHeight + 1 {
+                    Label(localization.tr("mail.files.scroll"), systemImage: "arrow.down.circle")
+                        .foregroundStyle(.orange).font(.app(.caption)).padding(.horizontal, 16)
+                }
+            }
 
             TimelineView(.animation(minimumInterval: 0.25)) { context in
                 let remaining = max(0, deadline.timeIntervalSince(context.date))
@@ -461,6 +485,11 @@ enum MailConfirmationText {
 }
 
 private struct MailBodyHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct MailFilesHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

@@ -1119,6 +1119,41 @@ final class MCPMailToolsTests: XCTestCase {
         return try XCTUnwrap(read["messages"]?.arrayValue?.first?["message_id"]?.stringValue)
     }
 
+    func testRepeatedBreaksAndEmptyBlocksCannotHideContent() throws {
+        for gap in ["<br/>", "<p><b> </b><br/></p>", "<div>&nbsp;</div>", "<li> </li>"] {
+            let mail = try MCPMailHTML("Start" + String(repeating: gap, count: 200) + "End")
+            for output in [mail.fragment, mail.preview, mail.text] {
+                XCTAssertTrue(output.hasPrefix("Start") && output.hasSuffix("End"))
+                XCTAssertLessThanOrEqual(output.count, 16)
+            }
+        }
+    }
+
+    func testSignatureEscapesTextAndPreservesBreaks() throws {
+        let mail = try MCPMailHTML(MailSignature.markup(RichText(plain: "A & B\nTeam")))
+        XCTAssertEqual(mail.text, "A & B\nTeam")
+        XCTAssertTrue(mail.fragment.contains("A &amp; B"))
+    }
+
+    func testMailTextRetainsLinkAcrossStyles() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org"))
+        let text = RichText(blocks: [.init(runs: [.init(text: "Read ", link: url),
+                                                    .init(text: "more", style: .bold, link: url)])])
+        XCTAssertEqual(text.mailPlainText, "Read more (https://example.org)")
+    }
+
+    func testPlainHandOffRespectsSignatureOptOut() async throws {
+        confirmer.outcome = .handedOff
+        _ = try object(await makeTools().call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["test@example.org"], "subject": "Edit",
+            "body": "Hello\nTeam", "use_signature": false
+        ], client: nil))
+        let request = try XCTUnwrap(handedOff.first)
+        XCTAssertEqual(request.body, "Hello\nTeam")
+        XCTAssertNil(request.htmlSource)
+        XCTAssertFalse(request.includeSignature)
+    }
+
     func testTextSwitchPreservesParagraphsAndSignatureLines() throws {
         let html = "<p><strong>Title</strong></p>\n<p>A <em>B</em><br/>C</p><p>Name<br>Team</p>"
         XCTAssertEqual(try MCPMailHTML(html).text, "Title\n\nA B\nC\n\nName\nTeam")

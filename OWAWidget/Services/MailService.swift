@@ -151,6 +151,7 @@ struct MailComposeRequest: Identifiable, Equatable {
     var attachmentFiles: [URL] = []
     var bodyFormat: MailBodyFormat? = nil
     var htmlSource: String? = nil
+    var includeSignature = true
 
     /// A new message from a `mailto:` link (RFC 6068): the addresses before `?`, then `to`, `cc`,
     /// `subject` and `body` from the query. Approval portals put the request's number in the
