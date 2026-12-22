@@ -9,6 +9,7 @@ struct MCPMailAttachmentsBlock: View {
     let proposal: MCPMailProposal
     let localization: LocalizationService
     let onPreview: (MCPOutgoingAttachment) -> Void
+    var onRemove: ((UUID) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -57,6 +58,12 @@ struct MCPMailAttachmentsBlock: View {
                     .buttonStyle(.borderless)
                     .font(.app(.footnote))
                     .fixedSize()
+                if let onRemove {
+                    Button { onRemove(attachment.id) } label: { Image(systemName: "xmark.circle") }
+                        .buttonStyle(.borderless)
+                        .help(localization.tr("mail.compose.attachments.remove"))
+                        .accessibilityLabel(localization.tr("mail.compose.attachments.remove"))
+                }
                 if case .disk(let path, _) = attachment.origin {
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])

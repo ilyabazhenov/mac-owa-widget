@@ -1030,6 +1030,7 @@
 
 /* MCP prepare_mail: attached files in the confirmation panel */
 "mcp.mail.confirm.files" = "Вложения (%1$d): %2$@";
+"mcp.mail.confirm.files.addFailed" = "Файлы не добавлены. Проверьте доступ, повторы и размер.";
 "mcp.mail.confirm.files.preview" = "Посмотреть";
 "mcp.mail.confirm.files.finder" = "Показать в Finder";
 "mcp.mail.confirm.files.fromDisk" = "с Mac: %@";
