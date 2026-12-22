@@ -246,12 +246,12 @@ final class MCPMailToolsTests: XCTestCase {
 
     private final class FakeMailConfirmer: MCPMailConfirming {
         var outcome: MCPConfirmationOutcome
-        var review: ((MCPMailProposal) -> Void)?
+        var review: ((MCPMailProposal) async -> Void)?
         private(set) var proposals: [MCPMailProposal] = []
         init(_ outcome: MCPConfirmationOutcome) { self.outcome = outcome }
         func confirm(_ proposal: MCPMailProposal, timeout: TimeInterval) async -> MCPConfirmationOutcome {
             proposals.append(proposal)
-            review?(proposal)
+            await review?(proposal)
             return outcome
         }
     }

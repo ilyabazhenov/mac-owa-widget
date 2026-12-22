@@ -285,31 +285,27 @@ struct MCPMailConfirmationView: View {
             .frame(height: min(limits.height - 100 - filesBoxHeight, max(160, ceil(contentHeight))))
             .onPreferenceChange(MailContentHeightKey.self) { contentHeight = $0 }
 
-            if !proposal.attachments.isEmpty || !proposal.forwardedAttachments.isEmpty {
-                Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if !proposal.attachments.isEmpty {
-                            MCPMailAttachmentsBlock(proposal: proposal, localization: localization, onPreview: onPreview)
-                        }
-                        if !proposal.forwardedAttachments.isEmpty {
-                            note(localization.tr("mcp.mail.confirm.attachments", proposal.forwardedAttachments.count,
-                                                 proposal.forwardedAttachments.joined(separator: ", ")),
-                                 icon: "paperclip", color: .orange)
-                        }
+            if filesHeight > 0 { Divider() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    pendingFiles
+                    if !proposal.forwardedAttachments.isEmpty {
+                        note(localization.tr("mcp.mail.confirm.attachments", proposal.forwardedAttachments.count,
+                                             proposal.forwardedAttachments.joined(separator: ", ")),
+                             icon: "paperclip", color: .orange)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(GeometryReader { proxy in
-                        Color.clear.preference(key: MailFilesHeightKey.self, value: proxy.size.height)
-                    })
                 }
-                .frame(height: max(1, filesBoxHeight))
-                .onPreferenceChange(MailFilesHeightKey.self) { filesHeight = $0 }
-                if filesHeight > filesBoxHeight + 1 {
-                    Label(localization.tr("mail.files.scroll"), systemImage: "arrow.down.circle")
-                        .foregroundStyle(.orange).font(.app(.caption)).padding(.horizontal, 16)
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, proposal.attachments.isEmpty && proposal.forwardedAttachments.isEmpty ? 0 : 8)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: MailFilesHeightKey.self, value: proxy.size.height)
+                })
+            }
+            .frame(height: max(1, filesBoxHeight))
+            .onPreferenceChange(MailFilesHeightKey.self) { filesHeight = $0 }
+            if filesHeight > filesBoxHeight + 1 {
+                Label(localization.tr("mail.files.scroll"), systemImage: "arrow.down.circle")
+                    .foregroundStyle(.orange).font(.app(.caption)).padding(.horizontal, 16)
             }
 
             TimelineView(.animation(minimumInterval: 0.25)) { context in
@@ -432,6 +428,12 @@ struct MCPMailConfirmationView: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(Capsule().fill(Color.orange.opacity(0.15)))
+    }
+
+    @ViewBuilder private var pendingFiles: some View {
+        if !proposal.attachments.isEmpty {
+            MCPMailAttachmentsBlock(proposal: proposal, localization: localization, onPreview: onPreview)
+        }
     }
 
     private var footer: some View {

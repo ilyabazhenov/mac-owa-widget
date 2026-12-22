@@ -1418,8 +1418,8 @@ final class MCPMailTools {
 
         panelTimes.append(now)
         let answer = await confirmer.confirm(proposal, timeout: panelTimeout)
-        let finalFormat = proposal.hasInlineImages ? format : choice.value
         if answer != .confirmed { discardDraft(prepared.draft, account) }
+        let finalFormat = proposal.hasInlineImages ? format : choice.value
         if answer == .rejected || answer == .timedOut { lastDecline = clock() }
         switch answer {
         case .confirmed:
