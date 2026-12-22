@@ -14,10 +14,7 @@ extension Notification.Name {
 /// `PostJoinDismissController` once it appears, so the popover can be dismissed after the user
 /// joins a meeting, and posts `.owaPopoverDidOpen` each time that window comes on screen.
 ///
-/// It deliberately does NOT reposition the window: MenuBarExtra owns the popover's
-/// placement and overrides any `setFrame` we attempt (especially on reopen and for
-/// wide popovers near the screen edge). Popover sizes are instead chosen to fit beside
-/// the menu-bar icon (see `PopoverSize.Preset`), so macOS keeps it anchored on its own.
+/// Keep MenuBarExtra's placement, including its edge and multi-display adjustments.
 struct PopoverWindowRegistrar: NSViewRepresentable {
     func makeNSView(context: Context) -> PopoverWindowRegistrationView {
         PopoverWindowRegistrationView()
@@ -47,6 +44,7 @@ final class PopoverWindowRegistrationView: NSView {
         // MenuBarExtra orders the same window out on close and back in on reopen, which is
         // exactly what the occlusion state reports.
         isWindowVisible = window.occlusionState.contains(.visible)
+        if isWindowVisible { checkPlacementAfterOpening() }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(windowOcclusionStateDidChange(_:)),
@@ -62,6 +60,38 @@ final class PopoverWindowRegistrationView: NSView {
         let isVisible = window.occlusionState.contains(.visible) && window.isVisible && window.alphaValue > 0
         defer { isWindowVisible = isVisible }
         guard isVisible, !isWindowVisible else { return }
+        checkPlacementAfterOpening()
         NotificationCenter.default.post(name: .owaPopoverDidOpen, object: window)
+    }
+
+    private func checkPlacementAfterOpening() {
+        guard !PopoverPrewarmer.isPrewarming else { return }
+        DispatchQueue.main.async { [weak window = self.window] in
+            guard let window, window.isVisible, window.alphaValue > 0,
+                  !PopoverPrewarmer.isPrewarming, window.windowNumber > 0,
+                  let primary = NSScreen.screens.first,
+                  let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window.windowNumber))
+                    as? [[String: Any]],
+                  let bounds = info.first?[kCGWindowBounds as String] as? NSDictionary,
+                  let actual = CGRect(dictionaryRepresentation: bounds),
+                  PopoverPlacement.needsRepair(actual: actual, expected: window.frame,
+                                               primaryTop: primary.frame.maxY) else { return }
+            // On macOS 27 WindowServer can draw the panel at (0, 0) even though
+            // AppKit still has its correct frame. Setting the same origin is a no-op.
+            let origin = window.frame.origin
+            window.setFrameOrigin(NSPoint(x: origin.x, y: origin.y + 1))
+            window.setFrameOrigin(origin)
+            #if DEBUG
+            DebugTextLog.append("Reapplied MenuBarExtra origin", to: "popover.log")
+            #endif
+        }
+    }
+}
+
+enum PopoverPlacement {
+    // WindowServer uses the primary display's top left. AppKit uses its bottom left.
+    static func needsRepair(actual: CGRect, expected: CGRect, primaryTop: CGFloat) -> Bool {
+        actual.origin == .zero && actual.size == expected.size &&
+            (abs(expected.minX) > 1 || abs(primaryTop - expected.maxY) > 1)
     }
 }
