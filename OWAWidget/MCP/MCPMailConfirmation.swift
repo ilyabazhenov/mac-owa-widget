@@ -226,9 +226,7 @@ struct MCPMailConfirmationView: View {
                     .font(.app(.caption))
                     .foregroundStyle(.secondary)
                 }
-                if !proposal.attachments.isEmpty {
-                    MCPMailAttachmentsBlock(proposal: proposal, localization: localization, onPreview: onPreview)
-                }
+                pendingFiles
                 if !proposal.forwardedAttachments.isEmpty {
                     note(localization.tr("mcp.mail.confirm.attachments", proposal.forwardedAttachments.count, proposal.forwardedAttachments.joined(separator: ", ")),
                          icon: "paperclip", color: .orange)
@@ -355,6 +353,12 @@ struct MCPMailConfirmationView: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(Capsule().fill(Color.orange.opacity(0.15)))
+    }
+
+    @ViewBuilder private var pendingFiles: some View {
+        if !proposal.attachments.isEmpty {
+            MCPMailAttachmentsBlock(proposal: proposal, localization: localization, onPreview: onPreview)
+        }
     }
 
     private var footer: some View {
