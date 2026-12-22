@@ -247,9 +247,11 @@ final class MCPMailToolsTests: XCTestCase {
     private final class FakeMailConfirmer: MCPMailConfirming {
         var outcome: MCPConfirmationOutcome
         private(set) var proposals: [MCPMailProposal] = []
+        var review: ((MCPMailProposal) async -> Void)?
         init(_ outcome: MCPConfirmationOutcome) { self.outcome = outcome }
         func confirm(_ proposal: MCPMailProposal, timeout: TimeInterval) async -> MCPConfirmationOutcome {
             proposals.append(proposal)
+            await review?(proposal)
             return outcome
         }
     }
@@ -1259,6 +1261,57 @@ final class MCPMailToolsTests: XCTestCase {
     }
 
     /// The draft is made without the files; they go up only after Send, then the email is sent.
+    func testPanelEditsUploadOnlyReviewedBytesAndKeepPickedNamesPrivate() async throws {
+        let home = try makeHome()
+        let old = try write("old", "Reports/old.txt", in: home)
+        let new = try write("reviewed", "Reports/new.txt", in: home)
+        let tools = makeTools(home: home)
+        confirmer.review = { proposal in
+            guard let selection = proposal.selection, let first = selection.files.first else {
+                return XCTFail("Missing selection")
+            }
+            selection.remove(first.id)
+            await selection.add([new])
+            XCTAssertEqual(selection.files.map(\.file.name), ["new.txt"])
+            try? Data("changed".utf8).write(to: new)
+        }
+        let result = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["test@example.org"], "subject": "Edit", "body": "See file",
+            "attachments": [["path": .string(old.path)]]
+        ], client: nil))
+        XCTAssertEqual(result["sent"], true)
+        XCTAssertNil(result["attachments"])
+        let uploaded = await provider.uploaded
+        XCTAssertEqual(uploaded.values.flatMap { $0 }.map(\.data), [Data("reviewed".utf8)])
+    }
+
+    func testPickerIsAtomicAndRespectsPermission() async throws {
+        let home = try makeHome()
+        let file = try write("sample", "Reports/file.txt", in: home)
+        let tools = makeTools(home: home)
+        confirmer.outcome = .handedOff
+        confirmer.review = { proposal in
+            guard let selection = proposal.selection else { return XCTFail("Missing selection") }
+            await selection.add([file, file])
+            XCTAssertTrue(selection.failed)
+            XCTAssertTrue(selection.files.isEmpty)
+            await selection.add(Array(repeating: file, count: MCPMailTools.maxOutgoingAttachments + 1))
+            XCTAssertTrue(selection.files.isEmpty)
+            await selection.add([file])
+            XCTAssertFalse(selection.failed)
+        }
+        _ = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["test@example.org"], "subject": "Draft", "body": "Review"
+        ], client: nil))
+        let copy = try XCTUnwrap(handedOff.first?.attachmentFiles.first)
+        defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+        XCTAssertEqual(try Data(contentsOf: copy), Data("sample".utf8))
+        let disabled = MCPAttachmentSelection([])
+        await disabled.add([file])
+        XCTAssertFalse(disabled.canAdd)
+        XCTAssertTrue(disabled.files.isEmpty)
+    }
+
     func testDiskFileIsShownAndUploadedOnlyAfterSend() async throws {
         let home = try makeHome()
         let file = try write("%PDF-1.7 quarterly", "Reports/q3.pdf", in: home)

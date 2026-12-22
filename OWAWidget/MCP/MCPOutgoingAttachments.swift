@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import UniformTypeIdentifiers
 
@@ -261,5 +262,51 @@ enum MCPFileSignature {
         if let allowed = allowedExtensions[kind], allowed.contains(ext) { return false }
         // A name that claims one of the known kinds, with other bytes inside.
         return allowedExtensions.values.contains { $0.contains(ext) }
+    }
+}
+
+/// Only this approval owns the editable list. Forwarded files belong to Exchange's
+/// draft and cannot be removed by editing the list of pending uploads.
+@MainActor
+final class MCPAttachmentSelection: ObservableObject, Equatable {
+    nonisolated static func == (lhs: MCPAttachmentSelection, rhs: MCPAttachmentSelection) -> Bool { lhs === rhs }
+
+    @Published private(set) var files: [MCPOutgoingAttachment]
+    @Published private(set) var busy = false
+    @Published private(set) var failed = false
+    private let load: ((String) async throws -> MCPOutgoingAttachment)?
+    var canAdd: Bool { load != nil && files.count < MCPMailTools.maxOutgoingAttachments }
+
+    init(_ files: [MCPOutgoingAttachment], load: ((String) async throws -> MCPOutgoingAttachment)? = nil) {
+        self.files = files
+        self.load = load
+    }
+
+    func remove(_ id: UUID) {
+        guard !busy else { return }
+        files.removeAll { $0.id == id }
+        failed = false
+    }
+
+    func add(_ urls: [URL]) async {
+        guard !busy, let load, !urls.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        failed = true
+        guard urls.count + files.count <= MCPMailTools.maxOutgoingAttachments else { return }
+        var pending = files
+        var total = pending.reduce(0) { $0 + $1.file.data.count }
+        for url in urls {
+            guard !Task.isCancelled, url.isFileURL,
+                  let item = try? await load(url.path), item.isFromDisk,
+                  !pending.contains(where: { $0.origin == item.origin }),
+                  item.file.data.count <= MailOutgoing.maxFileBytes else { return }
+            total += item.file.data.count
+            guard total <= MailOutgoing.maxAttachmentBytes else { return }
+            pending.append(item)
+        }
+        guard !Task.isCancelled else { return }
+        files = pending
+        failed = false
     }
 }

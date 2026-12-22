@@ -1332,7 +1332,7 @@ final class MCPMailTools {
         isConfirming = true
         defer { isConfirming = false }
         // Read only now, past every limit: a refused call downloads and reads nothing.
-        let files = try await fetchAttachments(attachmentRequests)
+        let initialFiles = try await fetchAttachments(attachmentRequests)
 
         // A draft first, read back: for a reply Exchange works the recipients out itself (the
         // original's Reply-To, everyone on a reply-all) and may add them to the ones asked for.
@@ -1381,6 +1381,15 @@ final class MCPMailTools {
                 isNew: !requested.contains(lower) || (kind != .new && !known.contains(lower))
             )
         }
+        let selection: MCPAttachmentSelection
+        if canAttachFiles() {
+            selection = MCPAttachmentSelection(initialFiles) { [weak self] path in
+                guard let self, self.canAttachFiles() else { throw CancellationError() }
+                return try await self.diskAttachment(path)
+            }
+        } else {
+            selection = MCPAttachmentSelection(initialFiles)
+        }
         let proposal = MCPMailProposal(
             kind: kind,
             to: prepared.to.map(recipient),
@@ -1390,7 +1399,8 @@ final class MCPMailTools {
             original: original.map { MCPMailProposal.Original(from: $0.from?.displayName ?? "", subject: $0.subject, received: $0.received) },
             // Everything the draft carries, inline pictures included: a forward sends them all.
             forwardedAttachments: prepared.attachments.map(\.name),
-            attachments: files,
+            attachments: initialFiles,
+            selection: selection,
             client: client ?? "",
             externalCheckAvailable: ownDomain != nil,
             canOpenDraft: canHandOff()
@@ -1398,7 +1408,16 @@ final class MCPMailTools {
 
         panelTimes.append(now)
         let answer = await confirmer.confirm(proposal, timeout: panelTimeout)
+        let files = selection.files
+        // A file picked by the user is private. Never return its name or path to the client.
+        let clientFiles = files.filter { item in initialFiles.contains { $0.id == item.id } }
         if answer != .confirmed { discardDraft(prepared.draft, account) }
+        if answer == .confirmed || answer == .handedOff {
+            if files.contains(where: \.isFromDisk), !canAttachFiles() {
+                if answer == .confirmed { discardDraft(prepared.draft, account) }
+                return .failure(.settingOff(.attachFiles, Self.attachFilesDisabledMessage))
+            }
+        }
         if answer == .rejected || answer == .timedOut { lastDecline = clock() }
         switch answer {
         case .confirmed:
@@ -1412,11 +1431,13 @@ final class MCPMailTools {
         case .handedOff where proposal.canOpenDraft:
             var request = MailComposeRequest(kind: kind, original: original, to: to, cc: cc, subject: shownSubject, body: body)
             var lost: [String] = []
+            var handedNames: [JSONValue] = []
             for file in files {
                 if let url = try? MailAttachmentFiles.writeCopy(file.file.data, name: file.file.name, under: MailAttachmentFiles.handoffDirectory) {
                     request.attachmentFiles.append(url)
+                    if clientFiles.contains(where: { $0.id == file.id }) { handedNames.append(.string(url.lastPathComponent)) }
                 } else {
-                    lost.append(file.file.name)
+                    lost.append(clientFiles.contains(where: { $0.id == file.id }) ? file.file.name : "user-selected file")
                 }
             }
             if !lost.isEmpty { MCPDebugLog.log("prepare_mail hand-off lost files count=\(lost.count)") }
@@ -1424,7 +1445,7 @@ final class MCPMailTools {
             var result = commonFields(coder, account)
             result["sent"] = false
             result["handed_off"] = true
-            if !files.isEmpty { result["attachments"] = .array(request.attachmentFiles.map { .string($0.lastPathComponent) }) }
+            if !handedNames.isEmpty { result["attachments"] = .array(handedNames) }
             if lost.isEmpty {
                 result["note"] = "The user opened this email in OWA Widget's compose window to change and send it themselves. Nothing has been sent yet; do not call prepare_mail for it again."
             } else {
@@ -1499,7 +1520,7 @@ final class MCPMailTools {
         result["to"] = .array(prepared.to.map { JSONValue.string($0.email ?? $0.displayName) })
         result["cc"] = .array((prepared.cc + prepared.bcc).map { JSONValue.string($0.email ?? $0.displayName) })
         result["subject"] = .string(shownSubject)
-        if !files.isEmpty { result["attachments"] = .array(files.map { .string($0.file.name) }) }
+        if !clientFiles.isEmpty { result["attachments"] = .array(clientFiles.map { .string($0.file.name) }) }
         result["note"] = "Sent by Exchange; a copy is in the Sent folder."
         recentSends[key] = (now, result)
         return .success(result)
