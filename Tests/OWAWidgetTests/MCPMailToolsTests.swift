@@ -246,8 +246,8 @@ final class MCPMailToolsTests: XCTestCase {
 
     private final class FakeMailConfirmer: MCPMailConfirming {
         var outcome: MCPConfirmationOutcome
-        private(set) var proposals: [MCPMailProposal] = []
         var review: ((MCPMailProposal) async -> Void)?
+        private(set) var proposals: [MCPMailProposal] = []
         init(_ outcome: MCPConfirmationOutcome) { self.outcome = outcome }
         func confirm(_ proposal: MCPMailProposal, timeout: TimeInterval) async -> MCPConfirmationOutcome {
             proposals.append(proposal)

@@ -114,9 +114,9 @@ final class MCPMailConfirmationPanel: MCPMailConfirmationPresenting {
         let localization = LocalizationService()
         let preview = previewWindow
         let view = MCPMailConfirmationView(
-            selection: proposal.selection ?? MCPAttachmentSelection(proposal.attachments),
-            initialProposal: proposal,
+            proposal: proposal,
             shownAt: Date(),
+            selection: proposal.selection ?? MCPAttachmentSelection(proposal.attachments),
             deadline: deadline,
             localization: localization,
             onConfirm: onConfirm,
@@ -149,12 +149,13 @@ final class MCPMailConfirmationPanel: MCPMailConfirmationPresenting {
 struct MCPMailConfirmationView: View {
     static let visibleRecipientLimit = 8
 
+    let proposal: MCPMailProposal
+    let shownAt: Date
     @ObservedObject var selection: MCPAttachmentSelection
-    let initialProposal: MCPMailProposal
     @State private var picker: NSOpenPanel?
     @State private var readTask: Task<Void, Never>?
-    private var proposal: MCPMailProposal {
-        var current = initialProposal
+    private var reviewed: MCPMailProposal {
+        var current = proposal
         current.attachments = selection.files
         return current
     }
@@ -175,7 +176,6 @@ struct MCPMailConfirmationView: View {
         }
     }
 
-    let shownAt: Date
     let deadline: Date
     let localization: LocalizationService
     let onConfirm: () -> Void
@@ -195,7 +195,7 @@ struct MCPMailConfirmationView: View {
     @State private var sendCountdown = Self.sendDelaySeconds
 
     static let sendDelaySeconds = 3
-    private var sendDelay: Int { proposal.sendDelaySeconds }
+    private var sendDelay: Int { reviewed.sendDelaySeconds }
 
     /// "Send · 3" while counting down, "Send" once it can be pressed.
     static func sendLabel(remaining: Int, localization: LocalizationService) -> String {
@@ -253,31 +253,7 @@ struct MCPMailConfirmationView: View {
                     .font(.app(.caption))
                     .foregroundStyle(.secondary)
                 }
-                if selection.canAdd || !proposal.attachments.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Button(action: pickFiles) {
-                                Label(localization.tr("mail.compose.attach"), systemImage: "paperclip")
-                            }
-                            .disabled(!selection.canAdd || editingFiles || !armed)
-                            if selection.busy { ProgressView().controlSize(.small) }
-                            if selection.failed && !selection.busy {
-                                Text(localization.tr("mcp.mail.confirm.files.addFailed"))
-                                    .font(.app(.caption)).foregroundStyle(.orange)
-                            }
-                        }
-                        ScrollView {
-                            MCPMailAttachmentsBlock(proposal: proposal, localization: localization,
-                                                    onPreview: onPreview, onRemove: { id in
-                                sendCountdown = Self.sendDelaySeconds
-                                selection.remove(id)
-                            })
-                            .disabled(editingFiles || !armed)
-                        }
-                        .scrollIndicators(.visible)
-                    }
-                    .frame(height: 148)
-                }
+                pendingFiles
                 if !proposal.forwardedAttachments.isEmpty {
                     note(localization.tr("mcp.mail.confirm.attachments", proposal.forwardedAttachments.count, proposal.forwardedAttachments.joined(separator: ", ")),
                          icon: "paperclip", color: .orange)
@@ -409,6 +385,34 @@ struct MCPMailConfirmationView: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(Capsule().fill(Color.orange.opacity(0.15)))
+    }
+
+    @ViewBuilder private var pendingFiles: some View {
+        if selection.canAdd || !selection.files.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Button(action: pickFiles) {
+                        Label(localization.tr("mail.compose.attach"), systemImage: "paperclip")
+                    }
+                    .disabled(!selection.canAdd || editingFiles || !armed)
+                    if selection.busy { ProgressView().controlSize(.small) }
+                    if selection.failed && !selection.busy {
+                        Text(localization.tr("mcp.mail.confirm.files.addFailed"))
+                            .font(.app(.caption)).foregroundStyle(.orange)
+                    }
+                }
+                ScrollView {
+                    MCPMailAttachmentsBlock(proposal: reviewed, localization: localization,
+                                            onPreview: onPreview, onRemove: { id in
+                        sendCountdown = Self.sendDelaySeconds
+                        selection.remove(id)
+                    })
+                    .disabled(editingFiles || !armed)
+                }
+                .scrollIndicators(.visible)
+            }
+            .frame(height: 148)
+        }
     }
 
     private var footer: some View {
