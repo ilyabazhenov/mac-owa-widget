@@ -155,7 +155,7 @@ struct MCPToolError: Error, Equatable, Sendable {
             case .blocked: return .authFailed
             case .sendUncertain: return .unconfirmed
             case .messageTooLarge: return .tooLarge
-            case .serverError, .tooLarge, .recipientsUnverified: return .exchangeError
+            case .serverError, .tooLarge, .recipientsUnverified, .removedAttachmentNotFound: return .exchangeError
             }
         }
         if let url = error as? URLError {

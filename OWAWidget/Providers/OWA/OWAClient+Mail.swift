@@ -422,7 +422,9 @@ extension OWAClient {
     /// With pasted pictures or files the message is always saved first, they are attached to the
     /// draft and only then is it sent: a reply or a forward cannot carry them in `CreateItem`.
     private func createMessage(_ outgoing: MailOutgoing) async throws -> MailItemRef? {
-        guard outgoing.attachmentBytes <= MailOutgoing.maxAttachmentBytes else { throw MailError.messageTooLarge }
+        guard outgoing.attachmentBytes <= MailOutgoing.maxAttachmentBytes,
+              outgoing.attachments.allSatisfy({ $0.data.count <= MailOutgoing.maxFileBytes })
+        else { throw MailError.messageTooLarge }
         var draft = outgoing
         if outgoing.needsDraftFirst { draft.send = false }
         let created = try await preferringOWA("Mail CreateItem") {
@@ -535,9 +537,13 @@ extension OWAClient {
     }
 
     /// Takes off a forward's draft the copies of the original's attachments the user removed.
+    /// Throws when one of them cannot be told apart in the draft: sending would leak it.
     private func removeOriginalAttachments(_ removed: [MailAttachmentInfo], from draft: MailItemRef) async throws -> MailItemRef {
         let current = try await mailDraftForReview(draft)
-        let ids = OWAMailPayloads.matchingAttachments(removed, in: current.attachments)
+        guard let ids = OWAMailPayloads.matchingAttachments(removed, in: current.attachments) else {
+            DiagnosticLog.event("Mail DeleteAttachment: no match, removed=\(removed.count) draft=\(current.attachments.count)")
+            throw MailError.removedAttachmentNotFound
+        }
         guard !ids.isEmpty else { return current.ref }
         let updated = try await preferringOWA("Mail DeleteAttachment") {
             let json = try await owaChangeCall(

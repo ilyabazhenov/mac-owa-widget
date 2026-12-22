@@ -637,7 +637,12 @@ struct MailOutgoing: Sendable, Equatable {
 
     /// The user's server takes 50 MB per message, counted after base64 (×4/3): files and
     /// pictures together get 36 MB, the rest is room for the text and the quoted history.
-    static let maxAttachmentBytes = 36 * 1024 * 1024
+    /// Decimal, as the sizes are shown.
+    static let maxAttachmentBytes = 36_000_000
+
+    /// One file is one request, and the server limits a request too: it took a 25 MB file and
+    /// refused a 30 MB one ("Maximum request length exceeded", 2026-12-21).
+    static let maxFileBytes = 25_000_000
 
     /// Files and pictures together, as they count against `maxAttachmentBytes`.
     var attachmentBytes: Int {
@@ -754,11 +759,15 @@ enum MailError: LocalizedError, Equatable {
     case sendUncertain
     /// The server would not list every recipient of the draft, so it cannot be shown in full.
     case recipientsUnverified
+    /// A file the user took off a forward was not found among the draft's attachments, so it could
+    /// not be removed: the message must not go out with it.
+    case removedAttachmentNotFound
 
     var errorDescription: String? {
         switch self {
         case .sendUncertain: "The connection broke while sending: the email may have gone out. Check Sent Items before sending again."
         case .recipientsUnverified: "Exchange did not list every recipient of this email, so it was not sent. Open it in OWA to check the recipients."
+        case .removedAttachmentNotFound: "A file you removed could not be found in the forwarded email, so nothing was sent: the file would have gone out. Restore it, or forward the email from OWA."
         case .notSupported: "Mail is not available for this account"
         case .notFound: "The message was not found. It may have been moved or deleted."
         case .blocked(let reason): reason

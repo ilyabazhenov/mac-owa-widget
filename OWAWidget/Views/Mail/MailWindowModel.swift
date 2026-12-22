@@ -564,7 +564,7 @@ final class MailWindowModel: ObservableObject {
             actionError = text
             return
         }
-        actionError = error.localizedDescription
+        actionError = service.message(for: error)
     }
 
     // MARK: - List
@@ -608,7 +608,7 @@ final class MailWindowModel: ObservableObject {
             try await service.loadFolders()
             folders = service.folders
         } catch {
-            if folders.isEmpty, !MailCancellation.isCancellation(error) { listError = error.localizedDescription }
+            if folders.isEmpty, !MailCancellation.isCancellation(error) { listError = service.message(for: error) }
         }
     }
 
@@ -695,7 +695,7 @@ final class MailWindowModel: ObservableObject {
             listByConversation = byConversation
             conversations = []
             nextCursor = nil
-            listError = error.localizedDescription
+            listError = service.message(for: error)
         }
     }
 
@@ -1022,7 +1022,7 @@ final class MailWindowModel: ObservableObject {
             scheduleMarkRead(loaded)
         } catch {
             guard selectedConversationID == id, !MailCancellation.isCancellation(error) else { return }
-            threadError = error.localizedDescription
+            threadError = service.message(for: error)
         }
     }
 
@@ -1041,7 +1041,7 @@ final class MailWindowModel: ObservableObject {
             isLoadingThread = false
             guard !MailCancellation.isCancellation(error), selectedConversationID == nil else { return }
             let title = service.localization?.tr("mail.link.unavailable") ?? "Couldn’t open the linked message"
-            threadError = "\(title)\n\(error.localizedDescription)"
+            threadError = "\(title)\n\(service.message(for: error))"
             return
         }
         isLoadingThread = false

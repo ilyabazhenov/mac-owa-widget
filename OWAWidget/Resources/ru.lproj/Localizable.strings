@@ -1019,6 +1019,7 @@
 "mail.compose.attach.help" = "Прикрепить файлы (⇧⌘A)";
 "mail.compose.attachments.total" = "Вложения (%1$d): %2$@ из %3$@";
 "mail.compose.attachments.tooLarge" = "Больше, чем примет сервер: уберите часть файлов.";
+"mail.compose.attachments.fileTooLarge" = "Один файл — не больше %1$@: %2$@";
 "mail.compose.attachments.unreadable" = "Не удалось прочитать: %@";
 "mail.compose.attachments.preview" = "Посмотреть";
 "mail.compose.attachments.restore" = "Вернуть";
@@ -1048,3 +1049,14 @@
 "mail.format.noSignature" = "Не удалось загрузить подпись. Перед отправкой добавьте её вручную.";
 "mail.files.scroll" = "Прокрутите список вложений и проверьте предупреждения";
 "mail.format.images" = "В письме есть встроенные изображения. Смена формата недоступна.";
+
+/* Mail errors in the mail and compose windows */
+"mail.error.notSupported" = "Почта для этого аккаунта недоступна.";
+"mail.error.notFound" = "Письмо не найдено: возможно, его переместили или удалили.";
+"mail.error.blocked" = "Синхронизация приостановлена: подтвердите пароль или сертификат сервера в OWA Widget. До этого почта не загружается.";
+"mail.error.server" = "Ошибка Exchange: %@";
+"mail.error.attachmentTooLarge" = "Вложение слишком большое: %@.";
+"mail.error.messageTooLarge" = "Письмо не отправлено: оно больше, чем принимает сервер. Уберите часть вложений и попробуйте снова.";
+"mail.error.sendUncertain" = "Связь прервалась во время отправки: письмо могло уйти. Проверьте «Отправленные», прежде чем отправлять снова.";
+"mail.error.recipientsUnverified" = "Письмо не отправлено: Exchange показал не всех получателей. Проверьте их в OWA.";
+"mail.error.removedAttachmentNotFound" = "Письмо не отправлено: убранный файл не нашёлся на сервере и ушёл бы вместе с письмом. Верните файл или перешлите письмо из OWA.";

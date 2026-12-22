@@ -313,6 +313,46 @@ final class MailComposeTests: XCTestCase {
         XCTAssertTrue(model.outgoing(send: true).removedOriginalAttachments.isEmpty)
     }
 
+    func testFileOverTheLimitIsNamedAndNotAttached() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Sparse files: the size without the bytes on disk.
+        func file(_ name: String, _ size: Int) throws -> URL {
+            let url = folder.appendingPathComponent(name)
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.truncate(atOffset: UInt64(size))
+            try handle.close()
+            return url
+        }
+        let outcome = await MailComposeFileReader.read([
+            try file("fits.bin", MailOutgoing.maxFileBytes), try file("huge.bin", MailOutgoing.maxFileBytes + 1), folder,
+        ])
+        XCTAssertEqual(outcome.attachments.map(\.file.name), ["fits.bin"])
+        XCTAssertEqual(outcome.tooLarge, ["huge.bin"])
+        XCTAssertEqual(outcome.failed, [folder.lastPathComponent])
+    }
+
+    func testMailErrorsAreShownInTheUsersLanguage() {
+        let defaults = UserDefaults(suiteName: "mail-errors-\(UUID().uuidString)")!
+        let localization = LocalizationService(userDefaults: defaults, selectedLanguage: .russian)
+        service.localization = localization
+        defer { withExtendedLifetime(localization) {} }
+        let errors: [MailError] = [
+            .notSupported, .notFound, .blocked(MailService.blockedMessage), .serverError("ErrorX"), .tooLarge(5_000_000),
+            .messageTooLarge, .sendUncertain, .recipientsUnverified, .removedAttachmentNotFound,
+        ]
+        for error in errors {
+            let text = service.message(for: error)
+            XCTAssertFalse(text.hasPrefix("mail.error."), "no string for \(error)")
+            XCTAssertNotNil(text.range(of: "[а-я]", options: .regularExpression), "not translated: \(text)")
+        }
+        XCTAssertTrue(service.message(for: MailError.serverError("ErrorX")).contains("ErrorX"))
+        XCTAssertEqual(service.message(for: MailError.blocked("other")), "other")
+        XCTAssertEqual(service.message(for: URLError(.timedOut)), URLError(.timedOut).localizedDescription)
+    }
+
     func testTooMuchToAttachBlocksSending() {
         let big = MailComposeAttachment(
             file: MailOutgoingFile(name: "huge.bin", contentType: "application/octet-stream", data: Data(count: MailOutgoing.maxAttachmentBytes + 1)),

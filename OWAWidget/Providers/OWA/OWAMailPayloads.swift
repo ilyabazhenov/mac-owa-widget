@@ -634,16 +634,23 @@ enum OWAMailPayloads {
     }
 
     /// The draft's attachments that stand for the ones the user removed: by name and size, in
-    /// order, so two files with one name are told apart by where they are.
-    static func matchingAttachments(_ removed: [MailAttachmentInfo], in draft: [MailAttachmentInfo]) -> [String] {
+    /// order. When the server changed the size, by name alone, but only if every file of that name
+    /// was removed. `nil` when one is not found or cannot be told from a file the user kept.
+    static func matchingAttachments(_ removed: [MailAttachmentInfo], in draft: [MailAttachmentInfo]) -> [String]? {
         var pool = draft.filter { !$0.isInline }
         var ids: [String] = []
+        var unmatched: [String: Int] = [:]
         for original in removed {
-            let index = pool.firstIndex { $0.name == original.name && $0.size == original.size }
-                ?? pool.firstIndex { $0.name == original.name }
-            guard let index else { continue }
-            ids.append(pool[index].id)
-            pool.remove(at: index)
+            if let index = pool.firstIndex(where: { $0.name == original.name && $0.size == original.size }) {
+                ids.append(pool.remove(at: index).id)
+            } else {
+                unmatched[original.name, default: 0] += 1
+            }
+        }
+        for (name, count) in unmatched {
+            let sameName = pool.filter { $0.name == name }
+            guard sameName.count == count else { return nil }
+            ids += sameName.map(\.id)
         }
         return ids
     }

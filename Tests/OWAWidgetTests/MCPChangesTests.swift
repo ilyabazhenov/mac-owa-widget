@@ -186,6 +186,17 @@ final class MCPChangesTests: XCTestCase {
 
     // MARK: - Inbox comparison
 
+    /// An old pinned conversation stays on the first page: the page does not reach back to its date,
+    /// so mail pushed off by newer mail is still not a removal.
+    func testPinnedConversationDoesNotStretchTheInboxPage() {
+        var pinned = conversation("pinned", minutes: 1)
+        pinned.isPinned = true
+        let old = [pinned, conversation("filed", minutes: 40), conversation("kept", minutes: 30), conversation("pushed-off", minutes: 20)]
+        let new = [pinned, conversation("fresh", minutes: 60), conversation("kept", minutes: 30)]
+        let changes = InboxChangeDetector.changes(old: old, new: new, newPageFull: true, accountID: account.id)
+        XCTAssertEqual(changes.map { "\($0.kind.rawValue):\($0.conversation.id)" }, ["mail_removed:filed", "mail_added:fresh"])
+    }
+
     func testInboxChanges() {
         let old = [conversation("new-msg", minutes: 50), conversation("read", minutes: 40), conversation("filed", minutes: 30, unread: 0), conversation("old", minutes: 1)]
         let new = [

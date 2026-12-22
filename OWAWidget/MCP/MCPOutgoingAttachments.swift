@@ -98,7 +98,7 @@ enum MCPAttachmentPathPolicy {
             throw Refusal.missing
         }
         guard info.st_mode & S_IFMT == S_IFREG else { throw Refusal.notRegularFile }
-        guard Int(info.st_size) <= MailOutgoing.maxAttachmentBytes else { throw Refusal.tooLarge(Int(info.st_size)) }
+        guard Int(info.st_size) <= MailOutgoing.maxFileBytes else { throw Refusal.tooLarge(Int(info.st_size)) }
         return URL(fileURLWithPath: resolved)
     }
 
@@ -162,20 +162,51 @@ enum MCPAttachmentPathPolicy {
         }
     }
 
-    /// Runs blocking file work on a detached task; past `timeout` gives up with `.timedOut` (the
-    /// work itself finishes in the background and its result is dropped).
-    private static func withDeadline<T: Sendable>(_ timeout: Duration, _ work: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: T?.self) { group in
-            group.addTask {
-                try await Task.detached(priority: .userInitiated) { try work() }.value
+    /// Runs blocking file work on a dispatch queue; past `timeout` gives up with `.timedOut`, and at
+    /// once when the caller is cancelled. The work itself finishes in the background and its result
+    /// is dropped. Not a task group: a group waits for its children, so it would return only when
+    /// the blocking work does.
+    static func withDeadline<T: Sendable>(_ timeout: Duration, _ work: @escaping @Sendable () throws -> T) async throws -> T {
+        let result = FirstResult<T>()
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            result.finish(.failure(ReadFailure.timedOut))
+        }
+        defer { timer.cancel() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                result.wait(continuation)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    result.finish(Result { try work() })
+                }
             }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                return nil
+        } onCancel: {
+            result.finish(.failure(CancellationError()))
+        }
+    }
+
+    /// Resumes a continuation with whichever result comes first, even one that came before it.
+    private final class FirstResult<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var result: Result<T, any Error>?
+        private var continuation: CheckedContinuation<T, any Error>?
+
+        func wait(_ continuation: CheckedContinuation<T, any Error>) {
+            let ready: Result<T, any Error>? = lock.withLock {
+                if result == nil { self.continuation = continuation }
+                return result
             }
-            defer { group.cancelAll() }
-            guard let first = try await group.next(), let value = first else { throw ReadFailure.timedOut }
-            return value
+            if let ready { continuation.resume(with: ready) }
+        }
+
+        func finish(_ value: Result<T, any Error>) {
+            let waiting: CheckedContinuation<T, any Error>? = lock.withLock {
+                guard result == nil else { return nil }
+                result = value
+                defer { continuation = nil }
+                return continuation
+            }
+            waiting?.resume(with: value)
         }
     }
 }
