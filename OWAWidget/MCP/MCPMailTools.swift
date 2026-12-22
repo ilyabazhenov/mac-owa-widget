@@ -1419,8 +1419,8 @@ final class MCPMailTools {
         panelTimes.append(now)
         let answer = await confirmer.confirm(proposal, timeout: panelTimeout)
         if answer != .confirmed { discardDraft(prepared.draft, account) }
-        let finalFormat = proposal.hasInlineImages ? format : choice.value
         if answer == .rejected || answer == .timedOut { lastDecline = clock() }
+        let finalFormat = proposal.hasInlineImages ? format : choice.value
         switch answer {
         case .confirmed:
             // Settings or the client's mail access may have changed while the panel was open.
