@@ -116,6 +116,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
             ]
         case .mcp:
             [
+                "lan.title", "lan.warning", "lan.hosts", "lan.peer", "lan.enable", "lan.active", "lan.address",
+                "lan.add", "lan.copy", "lan.revoke", "lan.mail", "lan.compare", "lan.allow", "lan.deny",
                 "mcp.access.section", "mcp.enabled", "mcp.description", "mcp.privacy.warning", "mcp.status",
                 "mcp.createMeetings", "mcp.createMeetings.description",
                 "mcp.cancelMeetings", "mcp.cancelMeetings.description", "mcp.respondMeetings", "mcp.respondMeetings.description",

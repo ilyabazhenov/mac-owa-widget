@@ -1399,6 +1399,23 @@ final class MCPMailToolsTests: XCTestCase {
         XCTAssertRefusal(withoutDownloads, .settingDisabled)
     }
 
+    func testLANUploadRequiresPermissionAndShowsTheUploadedBytes() async throws {
+        let arguments: [String: JSONValue] = [
+            "kind": "new", "to": ["g.miller@example.com"], "subject": "LAN", "body": "Attached.",
+            "attachment_files": [["name": "sample.txt", "base64": "YWJj"]],
+        ]
+        let denied = await makeTools(attachFiles: false).call(name: "prepare_mail", arguments: arguments, client: nil)
+        XCTAssertEqual(denied.json["structuredContent"]?["setting_id"]?.stringValue, MCPSettingID.attachFiles.rawValue)
+        XCTAssertTrue(confirmer.proposals.isEmpty)
+        let result = try object(await makeTools().call(name: "prepare_mail", arguments: arguments, client: nil))
+        XCTAssertEqual(result["sent"], true)
+        let proposal = try XCTUnwrap(confirmer.proposals.first)
+        XCTAssertEqual(proposal.attachments.first?.origin, .upload)
+        XCTAssertEqual(proposal.sendDelaySeconds, 5)
+        let uploaded = await provider.uploaded
+        XCTAssertEqual(uploaded.values.first?.map(\.data), [Data("abc".utf8)])
+    }
+
     func testAttachmentArgumentShapes() async throws {
         let tools = makeTools()
         for attachments: JSONValue in ["x", [["path": "/a", "attachment_id": "b"]], [[:]], .array(Array(repeating: ["path": "/a"], count: 11))] {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import OWAWidgetMCPShared
 
@@ -1274,7 +1275,15 @@ final class MCPMailTools {
         }
 
         let startedAt = uptime()
-        let attachmentRequests = try attachmentRequests(arguments)
+        var attachmentRequests = try attachmentRequests(arguments)
+        if let uploads = arguments["attachment_files"] {
+            guard canAttachFiles() else { throw MCPToolError.settingOff(.attachFiles, Self.attachFilesDisabledMessage) }
+            let files = try LANUpload.files(uploads)
+            guard files.count + attachmentRequests.count <= Self.maxOutgoingAttachments else {
+                throw ToolError("Too many attachments")
+            }
+            attachmentRequests += files.map { .upload($0) }
+        }
 
         var original: MailMessage?
         if kind != .new {
@@ -1513,6 +1522,7 @@ final class MCPMailTools {
     private enum AttachmentRequest {
         case mailbox(raw: String, id: String, entry: MCPAttachmentStore.Entry)
         case disk(raw: String)
+        case upload(MailOutgoingFile)
 
         /// What the duplicate key remembers: the file's id or path, not its bytes, so that a
         /// refused call reads nothing.
@@ -1520,6 +1530,7 @@ final class MCPMailTools {
             switch self {
             case .mailbox(_, let id, _): "id:" + id
             case .disk(let raw): "path:" + raw
+            case .upload(let file): "upload:" + file.name + ":" + Data(SHA256.hash(data: file.data)).base64EncodedString()
             }
         }
     }
@@ -1590,6 +1601,8 @@ final class MCPMailTools {
             switch request {
             case .mailbox(let raw, let id, let entry):
                 attachment = try await mailboxAttachment(raw: raw, id: id, entry: entry)
+            case .upload(let file):
+                attachment = MCPOutgoingAttachment(file: file, origin: .upload)
             case .disk(let raw):
                 attachment = try await diskAttachment(raw)
             }

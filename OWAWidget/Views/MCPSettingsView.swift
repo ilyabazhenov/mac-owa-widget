@@ -111,6 +111,7 @@ struct MCPSettingsView: View {
                 }
             }
 
+            MCPLANView().disabled(!server.isEnabled)
             Section(localization.tr("mcp.connect.section")) {
                 if server.isBridgeInstalled {
                     ForEach(Snippet.allCases) { snippet in

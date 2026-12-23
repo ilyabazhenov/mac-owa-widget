@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// what the confirmation panel says about them.
 struct MCPOutgoingAttachment: Sendable, Equatable, Identifiable {
     enum Origin: Sendable, Equatable {
+        case upload
         /// A file on the Mac; `folder` as the panel shows it (`~/Documents/Reports`).
         case disk(path: String, folder: String)
         /// An attachment of an email the assistant read.
@@ -29,6 +30,7 @@ struct MCPOutgoingAttachment: Sendable, Equatable, Identifiable {
     var id: UUID { file.id }
 
     var isFromDisk: Bool {
+        if case .upload = origin { return true }
         if case .disk = origin { return true }
         return false
     }

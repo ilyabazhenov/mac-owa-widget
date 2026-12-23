@@ -68,6 +68,7 @@ final class MCPServerService: ObservableObject {
         didSet {
             guard isEnabled != oldValue else { return }
             settingsChanged()
+            MCPLAN.shared.setRunning(isEnabled)
             MCPDebugLog.log("enabled=\(isEnabled)")
             if isEnabled {
                 // Clients that connected while the switch was off start reading only now.
@@ -292,7 +293,7 @@ final class MCPServerService: ObservableObject {
             serverTitle: "OWA Widget",
             serverVersion: (info?["CFBundleShortVersionString"] as? String) ?? "dev",
             instructions: MCPToolRegistry.instructions,
-            toolsProvider: { toolbox.tools }
+            toolsProvider: { toolbox.tools + [LANProtocol.review] }
         )
 
         verifier = MCPPeerVerifier.forCurrentApp(bridgePath: bridgePath)
@@ -319,6 +320,9 @@ final class MCPServerService: ObservableObject {
             bundleIdentifier: bundleID,
             homeDirectory: MCPSocketPath.userHomeDirectory()
         ).path
+        MCPLAN.shared.start(enabled: isEnabled) { data, peer, mail in
+            await LANProtocol.dispatch(data, peer: peer, mail: mail, base: toolbox)
+        }
         startListener()
 
         // Cache cleaners or a second copy of the app can delete or replace the socket file;
@@ -744,6 +748,11 @@ struct MCPGatedToolbox: MCPToolProviding {
         if let refusal = await MCPServerService.shared.authorize(clientID) {
             await base.recordCall(name, client, true)
             return .failure(refusal)
+        }
+        if name == LANProtocol.review.name {
+            let result = await LANProtocol.confirm()
+            await base.recordCall(name, client, result.error != nil)
+            return result
         }
         // Reading the mailbox has its own consent. Without mail tools a mail call fails on its own.
         if await base.mailTools?.readsMail(tool: name, arguments: arguments) == true, let refusal = await MCPServerService.shared.authorizeMail(clientID, tool: name) {

@@ -82,6 +82,7 @@ struct MCPMailAttachmentsBlock: View {
 
     private func originText(_ origin: MCPOutgoingAttachment.Origin) -> String {
         switch origin {
+        case .upload: localization.tr("lan.source")
         case .disk(_, let folder): localization.tr("mcp.mail.confirm.files.fromDisk", folder)
         case .mail(let subject, let from): localization.tr("mcp.mail.confirm.files.fromMail", subject, from)
         case .meeting(let title): localization.tr("mcp.mail.confirm.files.fromMeeting", title)
