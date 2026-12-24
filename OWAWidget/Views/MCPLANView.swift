@@ -7,15 +7,20 @@ struct MCPLANView: View {
     @State private var hosts = ""
     @State private var automatic = true
     @State private var local = [String]()
-    @State private var peer = ""
     @State private var mail = false
     @State private var copied = false
     @State private var selected = ""
 
     private var enabled: Bool { !lan.config.hosts.isEmpty }
-    private var valid: Bool {
-        guard let addresses = LANConfig.addresses(hosts), LANConfig.addresses(peer) == [peer] else { return false }
-        return !addresses.contains(peer)
+    private var valid: Bool { LANConfig.addresses(hosts) != nil }
+
+    private func copyCommand(_ host: String) {
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(locale.tr("lan.task") + "\n" + Self.command(host), forType: .string)
+        if copied {
+            mail = false
+            lan.open()
+        }
     }
 
     var body: some View {
@@ -30,7 +35,7 @@ struct MCPLANView: View {
                     Menu {
                         Button(locale.tr("lan.auto")) {
                             automatic = true
-                            hosts = LANConfig.suggestedHost(for: peer, local: local)
+                            hosts = LANConfig.suggestedHost(for: lan.config.peer, local: local)
                         }
                         ForEach(local, id: \.self) { ip in
                             Button(ip) { automatic = false; hosts = ip }
@@ -40,20 +45,20 @@ struct MCPLANView: View {
                     .accessibilityLabel(locale.tr("lan.hosts"))
                 }
             }.disabled(enabled)
-            TextField(locale.tr("lan.peer"), text: $peer).disabled(enabled)
             Toggle(locale.tr("lan.enable"), isOn: Binding(get: { enabled }, set: { on in
                 if on, valid, let addresses = LANConfig.addresses(hosts) {
-                    lan.configure(LANConfig(hosts: addresses, peer: peer))
+                    lan.configure(LANConfig(hosts: addresses))
                 } else if !on { lan.configure(LANConfig()) }
             })).disabled(!enabled && !valid)
             if lan.saveFailed { Text(locale.tr("lan.failed")).foregroundStyle(.red) }
             if enabled {
                 LabeledContent(locale.tr("lan.active"), value: lan.available.joined(separator: ", ").isEmpty ? "—" : lan.available.joined(separator: ", "))
                 if lan.config.digest != nil {
+                    LabeledContent(locale.tr("lan.peer"), value: lan.config.peer)
                     Text(locale.tr("lan.expires") + " " + lan.config.expires.formatted())
                     if lan.config.mail { Text(locale.tr("lan.mail")) }
                     Button(locale.tr("lan.revoke")) {
-                        lan.configure(LANConfig(hosts: lan.config.hosts, peer: peer))
+                        lan.configure(LANConfig(hosts: lan.config.hosts))
                     }
                 }
                 pairing
@@ -64,48 +69,44 @@ struct MCPLANView: View {
             if enabled {
                 automatic = false
                 hosts = lan.config.hosts.joined(separator: ", ")
-                peer = lan.config.peer
             } else if automatic {
-                hosts = LANConfig.suggestedHost(for: peer, local: local)
+                hosts = LANConfig.suggestedHost(for: lan.config.peer, local: local)
             }
-        }
-        .onChange(of: peer) { value in
-            guard automatic, !enabled else { return }
-            local = LANConfig.localAddresses()
-            hosts = LANConfig.suggestedHost(for: value, local: local)
         }
     }
 
     @ViewBuilder private var pairing: some View {
-        if let deadline = lan.deadline {
-            Text(deadline, style: .timer)
-            if let item = lan.pending {
-                Text(locale.tr("lan.compare"))
-                Text(verbatim: "\(peer) · \(item.code)").font(.title.monospacedDigit())
-                Toggle(locale.tr("lan.mail"), isOn: $mail)
-                Button(locale.tr("lan.allow")) { _ = lan.approve(item.id, mail: mail) }
-            } else if let first = lan.available.first {
-                let host = lan.available.contains(selected) ? selected : first
+        if let item = lan.pending {
+            LabeledContent(locale.tr("lan.request"), value: item.peer)
+            LabeledContent(locale.tr("lan.code")) {
+                Text(verbatim: item.code).font(.title.monospacedDigit())
+            }
+            Text(locale.tr("lan.compare"))
+            Toggle(locale.tr("lan.mail"), isOn: $mail)
+            Button(locale.tr("lan.allow")) { _ = lan.approve(item.id, mail: mail) }
+        } else if let first = lan.available.first {
+            let host = lan.available.contains(selected) ? selected : first
+            if lan.available.count > 1 {
                 Picker(locale.tr("lan.address"), selection: Binding(get: { host }, set: { selected = $0; copied = false })) {
                     ForEach(lan.available, id: \.self) { Text(verbatim: $0).tag($0) }
                 }
-                Button(locale.tr(copied ? "lan.copied" : "lan.copy")) {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(locale.tr("lan.task") + "\n" + Self.command(host), forType: .string)
-                }
+            }
+            Button(locale.tr(copied && lan.deadline != nil ? "lan.copied" : "lan.copy")) {
+                copyCommand(host)
+            }
+        }
+        if let deadline = lan.deadline {
+            LabeledContent(locale.tr(lan.pending == nil ? "lan.wait" : "lan.remaining")) {
+                Text(deadline, style: .timer)
             }
             Button(locale.tr("lan.deny")) { lan.cancel() }
-        } else {
-            Button(locale.tr("lan.add")) {
-                copied = false
-                mail = false
-                lan.open()
-            }.disabled(lan.available.isEmpty)
         }
     }
 
     static func command(_ host: String) -> String {
         """
+        Windows · PowerShell
+        ```powershell
         & {
           $ErrorActionPreference = 'Stop'
           Get-Command codex -ErrorAction Stop | Out-Null
@@ -146,6 +147,66 @@ struct MCPLANView: View {
             throw 'Pairing expired'
           } finally { $http.Dispose() }
         }
+        ```
+
+        macOS / Linux · Python 3
+        ```sh
+        python3 - <<'OWA_PAIR'
+        import hashlib, http.client, json, os, pathlib, re, secrets, shutil, subprocess, tempfile, time
+        host = "\(host)"
+        if not shutil.which("codex"):
+            raise SystemExit("Codex CLI required")
+        home = pathlib.Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        env = home / ".env"
+        key = "OWA_LAN_TOKEN"
+        if env.is_symlink() or (env.exists() and not env.is_file()):
+            raise SystemExit("Check CODEX_HOME/.env")
+        token = secrets.token_hex(32)
+        body = json.dumps({"digest": hashlib.sha256(token.encode()).hexdigest()})
+        def request(path):
+            conn = http.client.HTTPConnection(host, 8805, timeout=10)
+            try:
+                conn.request("POST", path, body, {"Content-Type": "application/json"})
+                result = conn.getresponse()
+                if result.status != 200:
+                    raise SystemExit("Pairing HTTP %d" % result.status)
+                return json.loads(result.read(4096))
+            finally:
+                conn.close()
+        code = request("/pair").get("code", "")
+        if not re.fullmatch("[0-9]{6}", code):
+            raise SystemExit("Invalid pairing code")
+        print("OWA MCP code", code, flush=True)
+        for _ in range(61):
+            time.sleep(2)
+            state = request("/pair/status").get("state")
+            if state == "approved":
+                break
+            if state != "pending":
+                raise SystemExit("Pairing denied")
+        else:
+            raise SystemExit("Pairing expired")
+        old = env.read_bytes() if env.exists() else b""
+        lines = [line for line in old.splitlines(keepends=True)
+                 if not re.match(rb"^\\s*(?:export\\s+)?OWA_LAN_TOKEN\\s*=", line)]
+        with tempfile.NamedTemporaryFile(dir=home, delete=False) as out:
+            try:
+                out.writelines(lines)
+                if lines and not lines[-1].endswith(b"\\n"):
+                    out.write(b"\\n")
+                out.write((key + "=" + token + "\\n").encode())
+                out.close()
+                os.replace(out.name, env)
+            finally:
+                if os.path.exists(out.name):
+                    os.unlink(out.name)
+        os.environ[key] = token
+        subprocess.run(["codex", "mcp", "add", "owa-lan", "--url", "http://" + host + ":8805/mcp",
+                        "--bearer-token-env-var", key], check=True)
+        print("Approved")
+        OWA_PAIR
+        ```
         """
     }
 }

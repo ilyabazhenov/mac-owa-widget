@@ -81,6 +81,7 @@ final class MCPLAN: ObservableObject {
     static let shared = MCPLAN()
     struct Pending: Identifiable {
         let id = UUID()
+        let peer: String
         let digest: String
         let code = String(format: "%06d", Int.random(in: 0...999999))
     }
@@ -146,9 +147,11 @@ final class MCPLAN: ObservableObject {
             listeners[host] = nil
         }
         for host in hosts where listeners[host] == nil {
-            listeners[host] = try? LANListener(host: host, peer: config.peer) { [weak self] request in
+            listeners[host] = try? LANListener(host: host, admit: { [weak self] peer in
+                self?.admits(peer) == true
+            }) { [weak self] request, peer in
                 guard let self else { return LANResponse(403) }
-                return await self.route(request)
+                return await self.route(request, from: peer)
             }
         }
         let ready = hosts.filter { listeners[$0]?.ready == true }
@@ -168,6 +171,7 @@ final class MCPLAN: ObservableObject {
     func approve(_ id: UUID, mail: Bool) -> Bool {
         guard let pending, pending.id == id, let deadline, deadline > Date() else { return false }
         var next = config
+        next.peer = pending.peer
         next.digest = pending.digest
         next.expires = Date().addingTimeInterval(30 * 86400)
         next.mail = mail
@@ -178,27 +182,35 @@ final class MCPLAN: ObservableObject {
         return true
     }
 
-    func route(_ request: LANRequest) async -> LANResponse {
-        guard running, !config.hosts.isEmpty else { return LANResponse(403) }
-        if request.path != "/mcp" { return pair(request) }
-        guard config.accepts(request.authorization, now: Date()), let dispatch else { return LANResponse(401) }
-        let response = await dispatch(request.body, config.peer, config.mail)
-        guard running, config.accepts(request.authorization, now: Date()) else { return LANResponse(403) }
+    func admits(_ peer: String) -> Bool {
+        guard running, !config.hosts.isEmpty, LANConfig.addresses(peer) == [peer],
+              !config.hosts.contains(peer) else { return false }
+        if peer == config.peer, config.digest != nil, config.expires > Date() { return true }
+        return (deadline ?? .distantPast) > Date() && (pending == nil || pending?.peer == peer)
+    }
+
+    func route(_ request: LANRequest, from peer: String) async -> LANResponse {
+        guard admits(peer) else { return LANResponse(403) }
+        if request.path != "/mcp" { return pair(request, from: peer) }
+        guard config.peer == peer, config.accepts(request.authorization, now: Date()), let dispatch else { return LANResponse(401) }
+        let response = await dispatch(request.body, peer, config.mail)
+        guard running, config.peer == peer, config.accepts(request.authorization, now: Date()) else { return LANResponse(403) }
         return response
     }
 
-    func pair(_ request: LANRequest) -> LANResponse {
+    func pair(_ request: LANRequest, from peer: String) -> LANResponse {
         guard let input = try? JSONDecoder().decode([String:String].self, from: request.body),
               let digest = input["digest"], LANConfig.hex(digest) else { return LANResponse(400) }
         if request.path == "/pair/status" {
-            let approved = digest == config.digest && config.expires > Date()
-            let waiting = pending?.digest == digest && (deadline ?? .distantPast) > Date()
+            let approved = peer == config.peer && digest == config.digest && config.expires > Date()
+            let waiting = peer == pending?.peer && pending?.digest == digest && (deadline ?? .distantPast) > Date()
             let state = approved ? "approved" : waiting ? "pending" : "denied"
             return LANResponse(200, Data("{\"state\":\"\(state)\"}".utf8))
         }
         guard request.path == "/pair", let deadline, deadline > Date(), pending == nil,
+              LANConfig.addresses(peer) == [peer], !config.hosts.contains(peer),
               digest != config.digest else { return LANResponse(403) }
-        let item = Pending(digest: digest)
+        let item = Pending(peer: peer, digest: digest)
         pending = item
         return LANResponse(200, Data("{\"code\":\"\(item.code)\"}".utf8))
     }

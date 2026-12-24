@@ -58,9 +58,8 @@ struct LANResponse: Sendable {
 
 @MainActor
 final class LANListener {
-    typealias Route = @MainActor (LANRequest) async -> LANResponse
+    typealias Route = @MainActor (LANRequest, String) async -> LANResponse
     let host: String
-    let peer: String
     let route: Route
     private let listener: NWListener
     private var connections = [UUID: NWConnection]()
@@ -68,9 +67,8 @@ final class LANListener {
     private(set) var ready = false
     private(set) var failed = false
 
-    init(host: String, peer: String, route: @escaping Route) throws {
+    init(host: String, admit: @escaping @MainActor (String) -> Bool, route: @escaping Route) throws {
         self.host = host
-        self.peer = peer
         self.route = route
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: 8805)
@@ -85,13 +83,14 @@ final class LANListener {
         listener.newConnectionHandler = { [weak self] connection in
             Task { @MainActor in
                 guard let self, self.connections.count < 6,
-                      case .hostPort(.ipv4(let ip), _) = connection.endpoint,
-                      ip.rawValue == IPv4Address(self.peer)?.rawValue else { connection.cancel(); return }
+                      case .hostPort(.ipv4(let ip), _) = connection.endpoint else { connection.cancel(); return }
+                let peer = ip.rawValue.map(String.init).joined(separator: ".")
+                guard admit(peer) else { connection.cancel(); return }
                 let id = UUID()
                 self.connections[id] = connection
                 self.reading[id] = Data()
                 connection.start(queue: .global())
-                self.receive(id)
+                self.receive(id, from: peer)
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(15))
                     if self?.reading[id] != nil { self?.close(id) }
@@ -111,7 +110,7 @@ final class LANListener {
         connections.removeValue(forKey: id)?.cancel()
     }
 
-    private func receive(_ id: UUID) {
+    private func receive(_ id: UUID, from peer: String) {
         connections[id]?.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, end, error in
             Task { @MainActor in
                 guard let self, let conn = self.connections[id] else { return }
@@ -121,11 +120,11 @@ final class LANListener {
                 let response: LANResponse
                 do {
                     guard let request = try LANRequest.parse(buffer, host: self.host) else {
-                        if end { self.close(id) } else { self.receive(id) }
+                        if end { self.close(id) } else { self.receive(id, from: peer) }
                         return
                     }
                     self.reading[id] = nil
-                    response = await self.route(request)
+                    response = await self.route(request, peer)
                 } catch LANRequest.Failure.method { response = LANResponse(405) }
                 catch { response = LANResponse(400) }
                 conn.send(content: response.wire, completion: .contentProcessed { [weak self] _ in

@@ -1067,9 +1067,12 @@
 "lan.compare" = "Match this code on the other computer. Approval replaces previous access and grants calendar access within MCP settings.";
 "lan.allow" = "Codes match, connect";
 "lan.address" = "Client URL host";
-"lan.copy" = "Copy for agent · Windows";
-"lan.copied" = "Copied";
-"lan.task" = "Run in Windows PowerShell, show me the code to compare on the Mac and keep the secret private. After approval check owa-lan in a new Codex session. Leave other connections and VPN untouched.";
+"lan.copy" = "Copy for agent";
+"lan.copied" = "Copied · copy again";
+"lan.task" = "Detect the OS and run only the matching block. Use PowerShell on Windows or Python 3 on macOS and Linux. Immediately show the six-digit code to compare on the Mac. Keep the token private. After approval check owa-lan in a new Codex session. Leave other connections and VPN untouched.";
 "lan.deny" = "Cancel pairing";
-"lan.add" = "Add device";
+"lan.request" = "Connection request from IP address";
+"lan.code" = "Verification code";
+"lan.wait" = "Waiting for request";
+"lan.remaining" = "Time to confirm";
 "lan.source" = "File from paired device";

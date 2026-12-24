@@ -12,7 +12,7 @@ enum LANProtocol {
         guard let item = lan.pending else { return .failure(MCPToolError("No pending connection")) }
         let locale = LocalizationService()
         let alert = NSAlert()
-        alert.messageText = "\(lan.config.peer) · \(item.code)"
+        alert.messageText = "\(item.peer) · \(item.code)"
         alert.informativeText = locale.tr("lan.compare") + "\n" + locale.tr("lan.warning")
         alert.addButton(withTitle: locale.tr("lan.deny"))
         alert.addButton(withTitle: locale.tr("lan.allow"))

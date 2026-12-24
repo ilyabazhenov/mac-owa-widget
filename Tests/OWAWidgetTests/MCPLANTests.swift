@@ -40,31 +40,79 @@ final class MCPLANTests: XCTestCase {
     }
 
     func testPairingAndRevocation() async throws {
+        let peer = "192.168.3.2"
+        let other = "192.168.3.3"
         var saved: LANConfig?
         let lan = MCPLAN(load: { nil }, persist: { saved = $0; return true })
         let token = String(repeating: "a", count: 64)
         let hash = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
         let request = LANRequest(path: "/pair", authorization: nil, body: Data("{\"digest\":\"\(hash)\"}".utf8))
-        XCTAssertEqual(lan.pair(request).status, 403)
+        XCTAssertEqual(lan.pair(request, from: peer).status, 403)
         lan.open()
-        XCTAssertEqual(lan.pair(request).status, 200)
-        XCTAssertEqual(lan.pair(request).status, 403)
+        XCTAssertEqual(lan.pair(request, from: peer).status, 200)
+        XCTAssertEqual(lan.pair(request, from: peer).status, 403)
         let first = try XCTUnwrap(lan.pending)
         XCTAssertEqual(first.code.count, 6)
+        XCTAssertEqual(first.peer, peer)
+        XCTAssertEqual(lan.pair(request, from: other).status, 403)
+        XCTAssertEqual(lan.pending?.id, first.id)
+        XCTAssertNil(saved)
+        let status = LANRequest(path: "/pair/status", authorization: nil, body: request.body)
+        func state(_ address: String) throws -> String? {
+            try JSONDecoder().decode([String:String].self, from: lan.pair(status, from: address).body)["state"]
+        }
+        XCTAssertEqual(try state(peer), "pending")
+        XCTAssertEqual(try state(other), "denied")
         lan.cancel()
         XCTAssertFalse(lan.approve(first.id, mail: true))
         lan.open()
-        XCTAssertEqual(lan.pair(request).status, 200)
+        XCTAssertEqual(lan.pair(request, from: peer).status, 200)
         let second = try XCTUnwrap(lan.pending)
         XCTAssertFalse(lan.approve(first.id, mail: true))
         XCTAssertTrue(lan.approve(second.id, mail: false))
         let grant = try XCTUnwrap(saved)
+        XCTAssertEqual(grant.peer, peer)
+        XCTAssertEqual(try state(peer), "approved")
+        XCTAssertEqual(try state(other), "denied")
         XCTAssertFalse(grant.mail)
         XCTAssertTrue(grant.accepts("Bearer " + token, now: Date()))
         XCTAssertFalse(grant.accepts("Bearer " + hash, now: Date()))
         XCTAssertFalse(grant.accepts("Bearer " + token, now: grant.expires))
         lan.configure(LANConfig())
         XCTAssertFalse(lan.config.accepts("Bearer " + token, now: Date()))
+    }
+
+    func testPairingWindowDoesNotGrantMCPAccess() async throws {
+        let peer = "10.0.0.2"
+        let other = "10.0.0.3"
+        let token = String(repeating: "b", count: 64)
+        let digest = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+        let config = LANConfig(hosts: ["192.0.2.1"], peer: peer, digest: digest,
+                               expires: Date().addingTimeInterval(60))
+        let lan = MCPLAN(load: { config }, persist: { _ in true })
+        lan.start(enabled: true) { _, _, _ in LANResponse(200) }
+        defer { lan.setRunning(false) }
+        XCTAssertFalse(lan.admits(other))
+        lan.open()
+        XCTAssertTrue(lan.admits(other))
+        XCTAssertFalse(lan.admits("127.0.0.1"))
+        let call = LANRequest(path: "/mcp", authorization: "Bearer " + token, body: Data())
+        let denied = await lan.route(call, from: other)
+        XCTAssertEqual(denied.status, 401)
+        let allowed = await lan.route(call, from: peer)
+        XCTAssertEqual(allowed.status, 200)
+        lan.cancel()
+        XCTAssertFalse(lan.admits(other))
+        XCTAssertTrue(lan.admits(peer))
+    }
+
+    func testAgentInstructionsCoverWindowsAndUnix() {
+        let text = MCPLANView.command("10.0.0.3")
+        XCTAssertTrue(text.contains("Windows · PowerShell"))
+        XCTAssertTrue(text.contains("macOS / Linux · Python 3"))
+        XCTAssertTrue(text.contains("http://10.0.0.3:8805/mcp"))
+        XCTAssertTrue(text.contains("host = \"10.0.0.3\""))
+        XCTAssertTrue(text.contains("\nOWA_PAIR\n"))
     }
 
     func testUploads() async throws {
