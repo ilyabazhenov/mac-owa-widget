@@ -5,6 +5,19 @@ import XCTest
 
 @MainActor
 final class MCPLANTests: XCTestCase {
+    func testSuggestedServerAddress() async {
+        let local = ["10.0.0.3", "172.20.2.1"]
+        XCTAssertEqual(LANConfig.suggestedHost(for: "", local: []), "")
+        for peer in ["", "192.168.", "127.0.0.1", "10.0.0.1,10.0.0.2"] {
+            XCTAssertEqual(LANConfig.suggestedHost(for: peer, local: local), local.first)
+        }
+        let assigned = LANConfig.localAddresses()
+        XCTAssertEqual(Set(assigned).count, assigned.count)
+        for ip in assigned {
+            XCTAssertEqual(LANConfig.addresses(ip), [ip])
+        }
+    }
+
     func testAddressesAndHTTP() async throws {
         XCTAssertEqual(LANConfig.addresses("10.0.0.3, 172.20.2.1"), ["10.0.0.3", "172.20.2.1"])
         for bad in ["0.0.0.0", "127.0.0.1", "10.1", "192.168.3.2,", "8.8.8.8", "10.0.0.2,10.0.0.2"] {

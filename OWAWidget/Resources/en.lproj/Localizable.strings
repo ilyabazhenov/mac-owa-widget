@@ -1054,8 +1054,10 @@
 
 "lan.title" = "Network MCP · HTTP 8805";
 "lan.warning" = "HTTP sends the token, messages and files in plain text. Use only a trusted network or VPN with trusted endpoints and routes. Never expose this port to the internet. To upload files from this device, enable file attachments in MCP mail settings.";
-"lan.hosts" = "Private Mac IPv4 addresses, comma-separated";
-"lan.peer" = "Private client IPv4";
+"lan.hosts" = "Server IP address";
+"lan.hostsHelp" = "Enter one or more private IPv4 addresses separated by commas.";
+"lan.auto" = "Automatic";
+"lan.peer" = "Client IP address";
 "lan.enable" = "Enable network access. Turning off revokes access.";
 "lan.failed" = "Cannot save settings. Check secure storage. Previous access may return after restarting.";
 "lan.active" = "Listening on";

@@ -22,6 +22,49 @@ struct LANConfig: Codable, Equatable, Sendable {
         return items
     }
 
+    static func localAddresses() -> [String] {
+        var result = [String]()
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let head else { return [] }
+        defer { freeifaddrs(head) }
+        var node: UnsafeMutablePointer<ifaddrs>? = head
+        while let current = node {
+            node = current.pointee.ifa_next
+            guard let address = current.pointee.ifa_addr, address.pointee.sa_family == AF_INET,
+                  current.pointee.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
+            let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+            let host = dotted(ip)
+            if addresses(host) == [host], !result.contains(host) { result.append(host) }
+        }
+        return result
+    }
+
+    private static func dotted(_ ip: in_addr) -> String {
+        withUnsafeBytes(of: ip.s_addr) { $0.map(String.init).joined(separator: ".") }
+    }
+
+    // A connected UDP socket selects the source address without sending a packet.
+    static func suggestedHost(for peer: String, local: [String]) -> String {
+        let fallback = local.first ?? ""
+        guard addresses(peer) == [peer] else { return fallback }
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return fallback }
+        defer { close(fd) }
+        var endpoint = sockaddr_in()
+        endpoint.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        endpoint.sin_family = sa_family_t(AF_INET)
+        endpoint.sin_port = UInt16(8805).bigEndian
+        endpoint.sin_addr.s_addr = inet_addr(peer)
+        var size = socklen_t(endpoint.sin_len)
+        let found = withUnsafeMutablePointer(to: &endpoint) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, size) == 0 && getsockname(fd, $0, &size) == 0
+            }
+        }
+        let host = dotted(endpoint.sin_addr)
+        return found && local.contains(host) ? host : fallback
+    }
+
     static func hex(_ value: String) -> Bool {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
@@ -88,21 +131,6 @@ final class MCPLAN: ObservableObject {
         refresh()
     }
 
-    private static func isAssigned(_ host: String) -> Bool {
-        var head: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&head) == 0, let head else { return false }
-        defer { freeifaddrs(head) }
-        var node: UnsafeMutablePointer<ifaddrs>? = head
-        while let current = node {
-            node = current.pointee.ifa_next
-            guard let address = current.pointee.ifa_addr, address.pointee.sa_family == AF_INET,
-                  current.pointee.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
-            let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
-            if ip.s_addr == inet_addr(host) { return true }
-        }
-        return false
-    }
-
     private func refresh() {
         if let deadline, deadline <= Date() { cancel() }
         guard running, !config.hosts.isEmpty else {
@@ -111,7 +139,8 @@ final class MCPLAN: ObservableObject {
             if !available.isEmpty { available = [] }
             return
         }
-        let hosts = config.hosts.filter { Self.isAssigned($0) }
+        let assigned = LANConfig.localAddresses()
+        let hosts = config.hosts.filter { assigned.contains($0) }
         for (host, listener) in listeners where !hosts.contains(host) || listener.failed {
             listener.stop()
             listeners[host] = nil

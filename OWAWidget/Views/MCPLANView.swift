@@ -5,6 +5,8 @@ struct MCPLANView: View {
     @ObservedObject private var lan = MCPLAN.shared
     @EnvironmentObject private var locale: LocalizationService
     @State private var hosts = ""
+    @State private var automatic = true
+    @State private var local = [String]()
     @State private var peer = ""
     @State private var mail = false
     @State private var copied = false
@@ -19,7 +21,25 @@ struct MCPLANView: View {
     var body: some View {
         Section(locale.tr("lan.title")) {
             Text(locale.tr("lan.warning")).foregroundStyle(.orange).font(.app(.footnote))
-            TextField(locale.tr("lan.hosts"), text: $hosts).disabled(enabled)
+            LabeledContent(locale.tr("lan.hosts")) {
+                TextField(locale.tr("lan.hosts"), text: Binding(get: { hosts }, set: {
+                    automatic = false
+                    hosts = $0
+                })).labelsHidden().help(locale.tr("lan.hostsHelp"))
+                if !local.isEmpty {
+                    Menu {
+                        Button(locale.tr("lan.auto")) {
+                            automatic = true
+                            hosts = LANConfig.suggestedHost(for: peer, local: local)
+                        }
+                        ForEach(local, id: \.self) { ip in
+                            Button(ip) { automatic = false; hosts = ip }
+                        }
+                    } label: { Image(systemName: "network") }
+                    .fixedSize()
+                    .accessibilityLabel(locale.tr("lan.hosts"))
+                }
+            }.disabled(enabled)
             TextField(locale.tr("lan.peer"), text: $peer).disabled(enabled)
             Toggle(locale.tr("lan.enable"), isOn: Binding(get: { enabled }, set: { on in
                 if on, valid, let addresses = LANConfig.addresses(hosts) {
@@ -40,8 +60,19 @@ struct MCPLANView: View {
             }
         }
         .onAppear {
-            hosts = lan.config.hosts.joined(separator: ", ")
-            peer = lan.config.peer
+            local = LANConfig.localAddresses()
+            if enabled {
+                automatic = false
+                hosts = lan.config.hosts.joined(separator: ", ")
+                peer = lan.config.peer
+            } else if automatic {
+                hosts = LANConfig.suggestedHost(for: peer, local: local)
+            }
+        }
+        .onChange(of: peer) { value in
+            guard automatic, !enabled else { return }
+            local = LANConfig.localAddresses()
+            hosts = LANConfig.suggestedHost(for: value, local: local)
         }
     }
 
