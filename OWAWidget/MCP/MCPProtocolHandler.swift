@@ -22,10 +22,12 @@ struct MCPToolDefinition: Sendable {
             annotations["destructiveHint"] = .bool(isDestructive)
             annotations["idempotentHint"] = false
         }
+        // Some clients expose only the selected tool's schema to the agent.
+        let hint = name == MCPMailTools.sendToolName ? " " + MCPMailStyle.offer : ""
         return [
             "name": .string(name),
             "title": .string(title),
-            "description": .string(description + MCPToolErrorCodes.descriptionSuffix(for: name)),
+            "description": .string(description + hint + MCPToolErrorCodes.descriptionSuffix(for: name)),
             "inputSchema": inputSchema,
             "annotations": .object(annotations),
         ]
@@ -184,7 +186,11 @@ struct MCPProtocolHandler: Sendable {
     let serverName: String
     let serverTitle: String
     let serverVersion: String
-    let instructions: String
+    private let baseInstructions: String
+    var instructions: String {
+        guard tools.contains(where: { $0.name == MCPMailStyle.name }) else { return baseInstructions }
+        return baseInstructions + "\n- " + MCPMailStyle.offer
+    }
     /// Read on every `tools/list` and `tools/call`: the mail tools come and go with their switch.
     let toolsProvider: @Sendable () -> [MCPToolDefinition]
 
@@ -204,7 +210,7 @@ struct MCPProtocolHandler: Sendable {
         self.serverName = serverName
         self.serverTitle = serverTitle
         self.serverVersion = serverVersion
-        self.instructions = instructions
+        self.baseInstructions = instructions
         self.toolsProvider = toolsProvider
     }
 

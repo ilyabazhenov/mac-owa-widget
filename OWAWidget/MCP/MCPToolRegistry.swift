@@ -551,7 +551,7 @@ extension MCPToolRegistry {
         if mailRead { list += mailReadTools }
         if mailAttachments { list.append(getMailAttachmentTool) }
         if mailRead {
-            if mailSend { list.append(prepareMailTool) }
+            if mailSend { list += [prepareMailTool, MCPMailStyle.tool] }
             if mailOrganize { list.append(setMailReadTool) }
             if mailArrange { list += [moveMailTool, setMailFlagTool] }
         }
