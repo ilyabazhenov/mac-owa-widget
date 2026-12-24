@@ -1530,6 +1530,49 @@ final class MCPMailToolsTests: XCTestCase {
         XCTAssertRefusal(bad, .invalidArgument)
     }
 
+    func testStyleGuideFollowsPrepareMailInBothProtocolEras() throws {
+        for read in [false, true] {
+            for send in [false, true] {
+                let enabled = read && send
+                let tools = MCPToolRegistry.tools(mailRead: read, mailSend: send)
+                let handler = MCPProtocolHandler(serverName: "test", serverTitle: "Test", serverVersion: "1",
+                                                 instructions: "Base", tools: tools)
+                XCTAssertEqual(tools.contains { $0.name == "get_mail_style_prompt" }, enabled)
+                XCTAssertEqual(tools.contains { $0.name == "prepare_mail" && $0.json["description"]?.stringValue?.contains("get_mail_style_prompt") == true }, enabled)
+                for method in ["initialize", "server/discover"] {
+                    var session = MCPSessionState()
+                    let request: JSONValue = ["jsonrpc": "2.0", "id": 1, "method": .string(method)]
+                    guard case .reply(let response) = handler.handle(request, session: &session) else {
+                        return XCTFail("missing discovery response")
+                    }
+                    let text = try XCTUnwrap(response["result"]?["instructions"]?.stringValue)
+                    XCTAssertEqual(text.contains("get_mail_style_prompt"), enabled)
+                    if !enabled { XCTAssertEqual(text, "Base") }
+                }
+            }
+        }
+    }
+
+    func testStyleGuideIsStaticAndRechecksPermissions() async throws {
+        let name = "get_mail_style_prompt"
+        let tools = makeTools()
+        XCTAssertTrue(tools.readsMail(tool: name, arguments: [:]))
+        XCTAssertTrue(MCPMailStyle.tool.isReadOnly)
+        let off = await makeTools(read: false).call(name: name, arguments: [:], client: nil)
+        XCTAssertRefusal(off, .mailNotAllowed)
+        let disabled = await makeTools(send: false).call(name: name, arguments: [:], client: nil)
+        XCTAssertRefusal(disabled, .settingDisabled)
+        let bad = await tools.call(name: name, arguments: ["body": "ignored"], client: nil)
+        XCTAssertRefusal(bad, .invalidArgument)
+        let result = try object(await tools.call(name: name, arguments: [:], client: nil))
+        let prompt = try XCTUnwrap(result["prompt"]?.stringValue)
+        for rule in ["explicit opt-in", "100 distinct authored messages", "next_cursor", "reply-all", "signature", "SKILL.md"] {
+            XCTAssertTrue(prompt.contains(rule), rule)
+        }
+        let calls = await provider.calls
+        XCTAssertTrue(calls.isEmpty)
+    }
+
     func testToolListFollowsSwitches() {
         let names = { (read: Bool, send: Bool) in Set(MCPToolRegistry.tools(mailRead: read, mailSend: send).map(\.name)) }
         XCTAssertTrue(names(false, true).isDisjoint(with: MCPMailTools.toolNames))

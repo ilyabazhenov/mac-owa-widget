@@ -48,7 +48,7 @@ final class MCPMailTools {
     nonisolated static let sendToolName = "prepare_mail"
     nonisolated static let organizeToolName = "set_mail_read"
     nonisolated static let arrangeToolNames: Set<String> = ["move_mail", "set_mail_flag"]
-    nonisolated static var toolNames: Set<String> { readToolNames.union([sendToolName, organizeToolName]).union(arrangeToolNames) }
+    nonisolated static var toolNames: Set<String> { readToolNames.union([sendToolName, MCPMailStyle.name, organizeToolName]).union(arrangeToolNames) }
 
     static let maxMessageCharacters = 8_000
     static let maxThreadCharacters = 40_000
@@ -205,6 +205,10 @@ final class MCPMailTools {
             case "get_mail_thread": return try await getThread(arguments, coder)
             case "get_mail_message": return try await getMessage(arguments, coder)
             case "get_mail_attachment": return try await getAttachment(arguments)
+            case MCPMailStyle.name:
+                guard canSend() else { return .failure(.settingOff(.prepareMail, Self.sendDisabledMessage)) }
+                guard arguments.isEmpty else { throw ToolError("This guide accepts no arguments") }
+                return .success(["prompt": .string(MCPMailStyle.prompt)])
             case "prepare_mail": return try await prepareMail(arguments, coder, client: client)
             case "set_mail_read": return try await setMailRead(arguments)
             case "move_mail": return try await moveMail(arguments)

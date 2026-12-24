@@ -218,6 +218,7 @@ enum MCPToolErrorCodes {
         case "cancel_meeting":
             codes = gate + [.settingDisabled, .invalidArgument, .notFound, .notSupported, .pastEvent] + panel
                 + [.stale, .authFailed, .trustRequired, .offline, .exchangeError, .unconfirmed]
+        case MCPMailStyle.name: codes = mailGate + [.settingDisabled, .invalidArgument]
         case "prepare_mail": codes = mailRead + [.settingDisabled, .notFound, .attachmentRefused, .tooLarge] + panel + [.unconfirmed]
         case "set_mail_read", "set_mail_flag": codes = mailRead + [.settingDisabled]
         case "move_mail": codes = mailRead + [.settingDisabled, .forbiddenFolder, .noArchiveFolder]
