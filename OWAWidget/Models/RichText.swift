@@ -70,11 +70,23 @@ struct RichText: Sendable, Equatable, Codable, ExpressibleByStringLiteral {
 
     /// The text as it reads without formatting: list items with "•" or their number, indented
     /// by depth. For counts, checks and places that show plain text.
-    var plainText: String {
+    var plainText: String { renderPlainText(showLinks: false) }
+    var mailPlainText: String { renderPlainText(showLinks: true) }
+
+    private func renderPlainText(showLinks: Bool) -> String {
         let markers = listMarkers
         return zip(blocks, markers).map { block, marker in
-            guard let marker else { return block.text }
-            return String(repeating: "    ", count: block.list.count - 1) + marker + " " + block.text
+            var line = ""
+            var runs = block.runs[...]
+            while let first = runs.first {
+                let group = runs.prefix { $0.link == first.link }
+                let label = group.map(\.text).joined()
+                line += label
+                if showLinks, let url = first.link?.absoluteString, url != label { line += " (\(url))" }
+                runs = runs.dropFirst(group.count)
+            }
+            guard let marker else { return line }
+            return String(repeating: "    ", count: block.list.count - 1) + marker + " " + line
         }.joined(separator: "\n")
     }
 

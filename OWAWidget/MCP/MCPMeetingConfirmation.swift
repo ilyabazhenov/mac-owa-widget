@@ -88,6 +88,7 @@ final class MCPConfirmationWaiter {
     ///     (prepare_mail hands an email over once its files were looked at).
     func wait(
         timeout: TimeInterval,
+        pausedTime: @escaping () -> TimeInterval = { 0 },
         timeoutOutcome: @escaping () -> MCPConfirmationOutcome = { .timedOut },
         show: @escaping (_ deadline: Date, _ answer: @escaping (MCPConfirmationOutcome) -> Void) -> Void,
         close: @escaping () -> Void
@@ -107,7 +108,14 @@ final class MCPConfirmationWaiter {
                     self?.finish(outcome, generation: current)
                 }
                 timeoutTask = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(timeout))
+                    let start = ContinuousClock.now
+                    var remaining = timeout
+                    while remaining > 0 {
+                        try? await Task.sleep(for: .seconds(remaining))
+                        guard !Task.isCancelled else { return }
+                        let elapsed = start.duration(to: .now).components
+                        remaining = timeout + pausedTime() - Double(elapsed.seconds) - Double(elapsed.attoseconds) / 1e18
+                    }
                     guard !Task.isCancelled else { return }
                     self?.finish(timeoutOutcome(), generation: current)
                 }

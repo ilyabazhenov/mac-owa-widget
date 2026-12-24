@@ -172,6 +172,10 @@ struct MailSettingsSections: View {
                 }
             }
 
+            if let account = mail.account {
+                MailSignatureEditor(accountID: account.id).id(account.id)
+            }
+
             Section(localization.tr("mail.settings.section.popover")) {
                 SettingsToggle(
                     title: localization.tr("mail.settings.popoverSection"),

@@ -149,6 +149,9 @@ struct MailComposeRequest: Identifiable, Equatable {
     /// Files to attach as the window opens: an assistant's email handed over to finish here.
     /// Files on disk, not bytes: the request is compared whole.
     var attachmentFiles: [URL] = []
+    var bodyFormat: MailBodyFormat? = nil
+    var htmlSource: String? = nil
+    var includeSignature = true
 
     /// A new message from a `mailto:` link (RFC 6068): the addresses before `?`, then `to`, `cc`,
     /// `subject` and `body` from the query. Approval portals put the request's number in the

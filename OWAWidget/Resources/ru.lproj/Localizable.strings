@@ -679,6 +679,15 @@
 "mail.popover.failed" = "Не удалось проверить почту";
 "mail.settings.enabled" = "Почта Exchange в OWA Widget";
 "mail.settings.enabled.hint" = "Окно почты и счётчик непрочитанных. Письма не сохраняются на диск; чтение идёт тем же подключением, что и календарь.";
+"mail.settings.signature" = "Подпись для исходящих писем";
+"mail.settings.signatureHint" = "Введите подпись. Для форматирования используйте панель выше.";
+"mail.settings.signatureError" = "Подпись не сохранена. Проверьте разметку и длину (до 4000 символов).";
+"mail.visual.edit" = "Исправить";
+"mail.visual.cancel" = "Отменить правки";
+"mail.visual.done" = "Готово";
+"mail.visual.expand" = "Развернуть или свернуть письмо";
+"mail.visual.error" = "Не удалось применить правки. Проверьте текст и ссылки. Исходное письмо сохранено.";
+"mail.compose.invalidHTML" = "Некорректная HTML-разметка";
 "mail.settings.noAccount" = "Для почты нужен аккаунт Exchange (Настройки → Аккаунты).";
 "mail.settings.account" = "Аккаунт";
 "mail.settings.section.popover" = "В поповере и строке меню";
@@ -1040,6 +1049,11 @@
 "mcp.mail.confirm.files.mismatch" = "Расширение не совпадает с содержимым: файл выдаёт себя за другой.";
 "mcp.mail.confirm.files.external.disk" = "Файл с вашего Mac уйдёт за пределы организации.";
 "mcp.mail.confirm.files.external.mailbox" = "Вложение из почты уйдёт за пределы организации: %@";
+"mail.format.policy" = "Формат исходящих писем";
+"mail.format.short" = "Текст";
+"mail.format.noSignature" = "Не удалось загрузить подпись. Перед отправкой добавьте её вручную.";
+"mail.files.scroll" = "Прокрутите список вложений и проверьте предупреждения";
+"mail.format.images" = "В письме есть встроенные изображения. Смена формата недоступна.";
 
 /* Mail errors in the mail and compose windows */
 "mail.error.notSupported" = "Почта для этого аккаунта недоступна.";

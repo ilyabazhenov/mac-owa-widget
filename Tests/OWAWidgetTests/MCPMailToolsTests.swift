@@ -246,10 +246,12 @@ final class MCPMailToolsTests: XCTestCase {
 
     private final class FakeMailConfirmer: MCPMailConfirming {
         var outcome: MCPConfirmationOutcome
+        var review: ((MCPMailProposal) async -> Void)?
         private(set) var proposals: [MCPMailProposal] = []
         init(_ outcome: MCPConfirmationOutcome) { self.outcome = outcome }
         func confirm(_ proposal: MCPMailProposal, timeout: TimeInterval) async -> MCPConfirmationOutcome {
             proposals.append(proposal)
+            await review?(proposal)
             return outcome
         }
     }
@@ -1152,6 +1154,233 @@ final class MCPMailToolsTests: XCTestCase {
         let threadID = try XCTUnwrap(list["threads"]?.arrayValue?.first?["thread_id"]?.stringValue)
         let read = try object(await tools.call(name: "get_mail_thread", arguments: ["thread_id": .string(threadID)], client: nil))
         return try XCTUnwrap(read["messages"]?.arrayValue?.first?["message_id"]?.stringValue)
+    }
+
+    func testRepeatedBreaksAndEmptyBlocksCannotHideContent() throws {
+        for gap in ["<br/>", "<p><b> </b><br/></p>", "<div>&nbsp;</div>", "<li> </li>"] {
+            let mail = try MCPMailHTML("Start" + String(repeating: gap, count: 200) + "End")
+            for output in [mail.fragment, mail.preview, mail.text] {
+                XCTAssertTrue(output.hasPrefix("Start") && output.hasSuffix("End"))
+                XCTAssertLessThanOrEqual(output.count, 16)
+            }
+        }
+    }
+
+    func testSignatureEscapesTextAndPreservesBreaks() throws {
+        let mail = try MCPMailHTML(MailSignature.markup(RichText(plain: "A & B\nTeam")))
+        XCTAssertEqual(mail.text, "A & B\nTeam")
+        XCTAssertTrue(mail.fragment.contains("A &amp; B"))
+    }
+
+    func testMailTextRetainsLinkAcrossStyles() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org"))
+        let text = RichText(blocks: [.init(runs: [.init(text: "Read ", link: url),
+                                                    .init(text: "more", style: .bold, link: url)])])
+        XCTAssertEqual(text.mailPlainText, "Read more (https://example.org)")
+    }
+
+    func testPlainHandOffRespectsSignatureOptOut() async throws {
+        confirmer.outcome = .handedOff
+        _ = try object(await makeTools().call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["test@example.org"], "subject": "Edit",
+            "body": "Hello\nTeam", "use_signature": false
+        ], client: nil))
+        let request = try XCTUnwrap(handedOff.first)
+        XCTAssertEqual(request.body, "Hello\nTeam")
+        XCTAssertNil(request.htmlSource)
+        XCTAssertFalse(request.includeSignature)
+    }
+
+    func testTextSwitchPreservesParagraphsAndSignatureLines() throws {
+        let html = "<p><strong>Title</strong></p>\n<p>A <em>B</em><br/>C</p><p>Name<br>Team</p>"
+        XCTAssertEqual(try MCPMailHTML(html).text, "Title\n\nA B\nC\n\nName\nTeam")
+        XCTAssertEqual(try MCPMailHTML("<p>Hello</p><br/><br/>Name<br/>Team").text, "Hello\n\nName\nTeam")
+        XCTAssertEqual(try MCPMailHTML("A<div>B</div><div>C</div>").text, "A\nB\nC")
+        XCTAssertEqual(try MCPMailHTML("A<br/><br/>B").text, "A\n\nB")
+    }
+
+    func testLinkAddressesAreShownOnlyInPreview() throws {
+        for label in ["site", "https://example.org"] {
+            let input = "<a href=\"https://example.org\">\(label)</a>"
+            let link = try MCPMailHTML(input)
+            XCTAssertEqual(link.fragment, input)
+            XCTAssertEqual(link.preview, label == "site" ? input + " (https://example.org)" : input)
+            XCTAssertEqual(link.text, label == "site" ? "site (https://example.org)" : label)
+            let outgoing = MailOutgoing(kind: .new, reference: nil, to: ["a@example.org"], cc: [],
+                                        subject: "Link", body: "site", formattedBody: link)
+            XCTAssertFalse(OWAMailPayloads.createMessageSOAP(outgoing).contains("</a> ("))
+            let json = OWAMailPayloads.createMessageJSON(outgoing, timeZoneID: "UTC")
+            XCTAssertFalse(String(describing: json).contains("</a> ("))
+        }
+    }
+
+    func testVisualEditReplacesReviewedDraftAndKeepsAttachments() async throws {
+        let home = try makeHome()
+        let file = try write("sample", "Reports/test.txt", in: home)
+        let tools = makeTools(home: home)
+        let edit = try MailBodyRevision(html: """
+        <p data-align="center"><strong>Final</strong> <span data-color="#164eaa">version</span></p>
+        <table><tbody><tr><td>12</td></tr></tbody></table><p><em>Signature</em></p>
+        """)
+        confirmer.review = { proposal in
+            proposal.formatChoice?.beginEditing()
+            proposal.formatChoice?.finishEditing(edit)
+        }
+        let result = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["test@example.org"], "subject": "Edit", "body_format": "html",
+            "body": "<p>Original</p>", "attachments": [["path": .string(file.path)]]
+        ], client: nil))
+        XCTAssertEqual(result["sent"], true)
+        let sent = await provider.sent
+        XCTAssertEqual(sent.count, 1)
+        let message = try XCTUnwrap(sent.first)
+        XCTAssertEqual(message.formattedBody, edit.formatted)
+        XCTAssertEqual(message.body.text, edit.text)
+        XCTAssertFalse(message.body.text.contains("Original"))
+        let fragment = try XCTUnwrap(message.formattedBody?.fragment)
+        XCTAssertTrue(fragment.contains("color:#164eaa"))
+        XCTAssertTrue(fragment.contains("text-align:center"))
+        XCTAssertTrue(fragment.contains("<table"))
+        XCTAssertTrue(OWAMailPayloads.createMessageSOAP(message).contains(fragment))
+        let uploaded = await provider.uploaded
+        XCTAssertEqual(uploaded.values.flatMap { $0 }.map(\.name), ["test.txt"])
+    }
+
+    func testEditorTokensAreRestrictedToLocalEdits() throws {
+        let size = "<span data-size='13pt'>Hello</span>"
+        XCTAssertThrowsError(try MCPMailHTML(size))
+        XCTAssertTrue(try MailBodyRevision(html: size).formatted?.fragment.contains("font-size:13pt") == true)
+        for html in ["<span style='display:none'>hidden</span>", "<p data-align='left;color:white'>x</p>",
+                     "<span data-size='0pt'>x</span>", "<span data-color='#ffffff'>x</span>",
+                     "<a href='javascript:x'>link</a>", "<img src='https://example.org/a'/>",
+                     "<p>&#x202e;</p>", "<p></p>"] {
+            XCTAssertThrowsError(try MailBodyRevision(html: html))
+        }
+    }
+
+    func testVisualEditCancelKeepsPreviousRevisionAndPausesClock() async throws {
+        let choice = MCPMailFormatSelection(.html)
+        let first = try MailBodyRevision(html: "<strong>First</strong>")
+        choice.beginEditing()
+        choice.finishEditing(first)
+        choice.beginEditing()
+        let start = try XCTUnwrap(choice.editingSince)
+        XCTAssertGreaterThanOrEqual(choice.pausedTime(at: start.addingTimeInterval(30)), 30)
+        choice.finishEditing(nil)
+        XCTAssertEqual(choice.revision, first)
+        XCTAssertNil(choice.editingSince)
+    }
+
+    func testEditingKeepsConfirmationOpenUntilReviewResumes() async {
+        let choice = MCPMailFormatSelection(.html)
+        let waiter = MCPConfirmationWaiter(logName: "editor")
+        let answer = await waiter.wait(timeout: 0.05, pausedTime: { choice.pausedTime() }, show: { _, reply in
+            choice.beginEditing()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(130))
+                choice.finishEditing(nil)
+                reply(.rejected)
+            }
+        }, close: {})
+        XCTAssertEqual(answer, .rejected)
+    }
+
+    func testEditedTextHandOffDoesNotRestoreOriginalHTML() async throws {
+        let edit = try MailBodyRevision(plain: "Final text")
+        confirmer.outcome = .handedOff
+        confirmer.review = { proposal in
+            proposal.formatChoice?.value = .text
+            proposal.formatChoice?.beginEditing()
+            proposal.formatChoice?.finishEditing(edit)
+        }
+        let tools = makeTools()
+        _ = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["test@example.org"], "subject": "Draft",
+            "body_format": "html", "body": "<p>Original</p>"
+        ], client: nil))
+        let draft = try XCTUnwrap(handedOff.first)
+        XCTAssertEqual(draft.body, "Final text")
+        XCTAssertNil(draft.htmlSource)
+        XCTAssertFalse(draft.includeSignature)
+        XCTAssertEqual(draft.bodyFormat, .text)
+    }
+
+    func testFormatSwitchKeepsReviewedAttachments() async throws {
+        let home = try makeHome()
+        let file = try write("sample", "Reports/test.txt", in: home)
+        let tools = makeTools(home: home)
+        confirmer.review = { proposal in
+            XCTAssertEqual(proposal.formatChoice?.value, .html)
+            proposal.formatChoice?.value = .text
+        }
+        let result = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "new", "to": ["test@example.org"], "subject": "Switch", "body_format": "html",
+            "body": "<p>Example</p><p>Second</p>", "attachments": [["path": .string(file.path)]]
+        ], client: nil))
+        XCTAssertEqual(result["sent"], true)
+        XCTAssertEqual(result["body_format"], "text")
+        let sent = await provider.sent
+        XCTAssertEqual(sent.map(\.bodyFormat), [.text])
+        XCTAssertEqual(sent.first?.body.text, "Example\n\nSecond")
+        XCTAssertNil(sent.first?.formattedBody)
+        let uploaded = await provider.uploaded
+        XCTAssertEqual(uploaded.values.flatMap { $0 }.map(\.name), ["test.txt"])
+    }
+
+    func testPanelLimitsMatchContentAndScreen() async throws {
+        let tools = makeTools()
+        let screen = CGSize(width: 1440, height: 900)
+        for (body, width) in [("Hi", 440), (String(repeating: "a", count: 520), 600), ("<table><tr><td>12</td></tr></table>", 800)] {
+            _ = try object(await tools.call(name: "prepare_mail", arguments: [
+                "kind": "new", "to": ["test@example.org"], "subject": "Size", "body_format": "html", "body": .string(body)
+            ], client: nil))
+            let proposal = try XCTUnwrap(confirmer.proposals.last)
+            XCTAssertEqual(MCPMailConfirmationView.limits(for: proposal, screen: screen).width, CGFloat(width))
+            let compact = MCPMailConfirmationView.limits(for: proposal, screen: CGSize(width: 600, height: 720))
+            XCTAssertLessThanOrEqual(compact.width, 568)
+            XCTAssertLessThanOrEqual(compact.height, 688)
+        }
+    }
+
+    func testHTMLReplyUsesOneCanonicalFragmentForReviewAndBothTransports() async throws {
+        let tools = makeTools()
+        let id = try await messageID(tools)
+        let html = "<p>Ready <b>now</b> &amp; tomorrow</p><table><tr><td>12</td></tr></table>"
+        _ = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "reply_all", "message_id": .string(id), "body_format": "html", "body": .string(html)
+        ], client: nil))
+        let sent = await provider.sent
+        let message = try XCTUnwrap(sent.first)
+        let canonical = try XCTUnwrap(message.formattedBody)
+        XCTAssertEqual(canonical, confirmer.proposals.first?.formattedBody)
+        XCTAssertTrue(canonical.fragment.contains("Ready <b>now</b> &amp; tomorrow"))
+        XCTAssertTrue(OWAMailPayloads.createMessageSOAP(message).contains(canonical.fragment))
+        let request = OWAMailPayloads.createMessageJSON(message, timeZoneID: "UTC")
+        let body = try XCTUnwrap(request["Body"] as? [String: Any])
+        let item = try XCTUnwrap((body["Items"] as? [[String: Any]])?.first)
+        XCTAssertNotNil(item["ReferenceItemId"])
+        let addition = try XCTUnwrap(item["NewBodyContent"] as? [String: Any])
+        XCTAssertTrue(addition.values.contains { ($0 as? String)?.contains(canonical.fragment) == true })
+    }
+
+    func testHTMLRejectsInvisibleOrActiveContent() throws {
+        for input in ["<p>unclosed", "<img src='x'/>", "<b style='display:none'>x</b>",
+                      "<a href='javascript:x'>link</a>", "&#x202e;", "&#x200b;", "<!DOCTYPE a><p>x</p>"] {
+            XCTAssertThrowsError(try MCPMailHTML(input), input)
+        }
+        let link = try MCPMailHTML("<a href='https://example.org'>label</a>")
+        XCTAssertTrue(link.text.contains("https://example.org"))
+    }
+
+    func testHTMLHandOffRetainsSourceAndQuotedDocument() async throws {
+        confirmer.outcome = .handedOff
+        let tools = makeTools()
+        let id = try await messageID(tools)
+        _ = try object(await tools.call(name: "prepare_mail", arguments: [
+            "kind": "reply", "message_id": .string(id), "body_format": "html", "body": "<b>Hello</b>"
+        ], client: nil))
+        XCTAssertEqual(handedOff.first?.htmlSource, "<b>Hello</b>")
+        XCTAssertNotNil(handedOff.first?.originalDocument)
     }
 
     func testReplyAllGoesOutOnlyAfterConfirmation() async throws {

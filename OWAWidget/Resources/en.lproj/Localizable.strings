@@ -679,6 +679,15 @@
 "mail.popover.failed" = "Could not check mail";
 "mail.settings.enabled" = "Exchange mail in OWA Widget";
 "mail.settings.enabled.hint" = "The mail window and the unread count. Messages are never stored on disk; reading happens over the same connection as the calendar.";
+"mail.settings.signature" = "Outgoing mail signature";
+"mail.settings.signatureHint" = "Enter your signature using the formatting toolbar above.";
+"mail.settings.signatureError" = "Signature unavailable or not saved. Check the markup and length (up to 4000 characters).";
+"mail.visual.edit" = "Edit";
+"mail.visual.cancel" = "Discard edits";
+"mail.visual.done" = "Done";
+"mail.visual.expand" = "Expand or collapse message";
+"mail.visual.error" = "Could not apply edits. Check the message and links. The original is unchanged.";
+"mail.compose.invalidHTML" = "Invalid HTML markup";
 "mail.settings.noAccount" = "Mail needs an Exchange account (Settings → Accounts).";
 "mail.settings.account" = "Account";
 "mail.settings.section.popover" = "In the popover and menu bar";
@@ -1040,6 +1049,11 @@
 "mcp.mail.confirm.files.mismatch" = "The extension does not match the contents: the file poses as another kind.";
 "mcp.mail.confirm.files.external.disk" = "A file from your Mac will leave the organization.";
 "mcp.mail.confirm.files.external.mailbox" = "An attachment from mail will leave the organization: %@";
+"mail.format.policy" = "Outgoing message format";
+"mail.format.short" = "Text";
+"mail.format.noSignature" = "Signature unavailable. Add it manually before sending.";
+"mail.files.scroll" = "Scroll through the files and check the warnings";
+"mail.format.images" = "Format switching is unavailable for messages with inline images.";
 
 /* Mail errors in the mail and compose windows */
 "mail.error.notSupported" = "Mail is not available for this account.";

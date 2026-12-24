@@ -699,6 +699,7 @@ final class CalendarService: ObservableObject {
 
     func removeAccount(_ account: CalendarAccount) throws {
         try KeychainService.delete(accountID: account.id)
+        SecureStore.shared.remove(MailSignature.key(account.id))
         revokeServerTrust(for: account)
         accounts.removeAll { $0.id == account.id }
         // No rollback here: the password and the pinned certificate are already gone, so putting
