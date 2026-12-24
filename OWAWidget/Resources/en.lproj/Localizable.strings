@@ -682,6 +682,11 @@
 "mail.settings.signature" = "Outgoing mail signature";
 "mail.settings.signatureHint" = "Enter your signature using the formatting toolbar above.";
 "mail.settings.signatureError" = "Signature unavailable or not saved. Check the markup and length (up to 4000 characters).";
+"mail.visual.edit" = "Edit";
+"mail.visual.cancel" = "Discard edits";
+"mail.visual.done" = "Done";
+"mail.visual.expand" = "Expand or collapse message";
+"mail.visual.error" = "Could not apply edits. Check the message and links. The original is unchanged.";
 "mail.compose.invalidHTML" = "Invalid HTML markup";
 "mail.settings.noAccount" = "Mail needs an Exchange account (Settings → Accounts).";
 "mail.settings.account" = "Account";

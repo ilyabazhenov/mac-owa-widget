@@ -682,6 +682,11 @@
 "mail.settings.signature" = "Подпись для исходящих писем";
 "mail.settings.signatureHint" = "Введите подпись. Для форматирования используйте панель выше.";
 "mail.settings.signatureError" = "Подпись не сохранена. Проверьте разметку и длину (до 4000 символов).";
+"mail.visual.edit" = "Исправить";
+"mail.visual.cancel" = "Отменить правки";
+"mail.visual.done" = "Готово";
+"mail.visual.expand" = "Развернуть или свернуть письмо";
+"mail.visual.error" = "Не удалось применить правки. Проверьте текст и ссылки. Исходное письмо сохранено.";
 "mail.compose.invalidHTML" = "Некорректная HTML-разметка";
 "mail.settings.noAccount" = "Для почты нужен аккаунт Exchange (Настройки → Аккаунты).";
 "mail.settings.account" = "Аккаунт";

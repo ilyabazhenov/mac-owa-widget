@@ -20,7 +20,7 @@ struct MailHTMLPreview: View {
     @State private var height: CGFloat = 40
 
     var body: some View {
-        MailMessageWebView(html: MailHTMLDocument.document(body: "<div style=\"font-size:16px\">" + bodyHTML.preview + "</div>"), height: $height) { _ in }
+        MailMessageWebView(html: MailHTMLDocument.document(body: "<div style=\"font-family:Calibri,Arial,sans-serif;font-size:11pt\">" + bodyHTML.preview + "</div>"), height: $height) { _ in }
             .frame(height: max(40, height))
             .background(Color.white)
     }

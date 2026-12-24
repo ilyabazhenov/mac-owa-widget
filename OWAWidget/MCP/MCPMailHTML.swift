@@ -6,13 +6,14 @@ struct MCPMailHTML: Equatable, Sendable {
     let preview: String
     let text: String
 
-    init(_ source: String) throws {
+    init(_ source: String, fromEditor: Bool = false) throws {
         let invalid = MCPToolError("Use simple, balanced HTML. No CSS, scripts, images, hidden text or unsupported attributes.")
         guard source.utf8.count <= 100_000, !source.contains("<!"), !source.contains("<?") else { throw invalid }
         let input = source.replacingOccurrences(of: "<br>", with: "<br/>")
             .replacingOccurrences(of: "&nbsp;", with: " ")
         let parser = XMLParser(data: Data("<root>\(input)</root>".utf8))
         let writer = Writer()
+        writer.fromEditor = fromEditor
         parser.delegate = writer
         parser.shouldResolveExternalEntities = false
         guard parser.parse(), parser.parserError == nil, !writer.failed, writer.stack.isEmpty,
@@ -25,6 +26,25 @@ struct MCPMailHTML: Equatable, Sendable {
     }
 
     private final class Writer: NSObject, XMLParserDelegate {
+        var fromEditor = false
+        // The editor emits tokens, never CSS supplied by a message or the clipboard.
+        private func editorStyle(_ name: String, _ attributes: [String:String]) -> String? {
+            guard fromEditor, attributes.count == 1, let (key, value) = attributes.first else { return nil }
+            let property: String
+            switch (name, key) {
+            case ("span", "data-color") where ["#164eaa","#a61b29","#116438","#663399"].contains(value):
+                property = "color"
+            case ("span", "data-bg") where ["#fff2a8","#d2efdc","#dbeafe"].contains(value):
+                property = "background-color"
+            case ("span", "data-size") where ["9pt","11pt","13pt","16pt","20pt","24pt"].contains(value):
+                property = "font-size"
+            case (_, "data-align") where ["p","div","h1","h2","h3"].contains(name) && ["left","center","right"].contains(value):
+                property = "text-align"
+            default: return nil
+            }
+            return "\(key)=\"\(value)\" style=\"\(property):\(value)\""
+        }
+
         var stack: [String] = []
         var html = ""
         var preview = ""
@@ -50,7 +70,7 @@ struct MCPMailHTML: Equatable, Sendable {
 
         // Paragraph margins collapse. Defer them so the last paragraph has no trailing gap.
         private func boundary(_ name: String) {
-            if name == "p" { pendingBreaks = 2 }
+            if ["p","h1","h2","h3","blockquote"].contains(name) { pendingBreaks = 2 }
             if ["li", "tr", "div", "table", "ul", "ol"].contains(name) {
                 pendingBreaks = max(pendingBreaks, 1)
             }
@@ -73,13 +93,22 @@ struct MCPMailHTML: Equatable, Sendable {
             nodes += 1
             guard nodes <= 1500, stack.count < 24 else { fail(parser); return }
             if stack.isEmpty, name == "root" { stack.append(name); return }
-            guard !stack.isEmpty, stack.last != "br", name == "a" || attributes.isEmpty else { fail(parser); return }
-            if ["p", "div", "li", "tr", "ul", "ol", "table"].contains(name) {
+            let style = editorStyle(name, attributes)
+            guard !stack.isEmpty, stack.last != "br", name == "a" || attributes.isEmpty || style != nil else { fail(parser); return }
+            if ["p", "div", "li", "tr", "ul", "ol", "table", "h1", "h2", "h3", "blockquote"].contains(name) {
                 blocks[stack.count] = BlockStart(html: html.endIndex, preview: preview.endIndex,
                                                  text: text.endIndex, visibleSegments: visibleSegments, breaks: breaks)
             }
             boundary(name)
+            if let style {
+                emit("<\(name) \(style)>")
+                stack.append(name)
+                return
+            }
             switch name {
+            case "h1", "h2", "h3", "blockquote":
+                guard fromEditor else { fail(parser); return }
+                emit("<\(name)>")
             case "p", "div", "b", "strong", "i", "em", "u", "s", "ul", "ol", "li", "tr", "thead", "tbody":
                 emit("<\(name)>")
             case "table":

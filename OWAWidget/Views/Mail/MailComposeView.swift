@@ -45,7 +45,7 @@ final class MailComposeModel: ObservableObject {
         }
         format = next
     }
-    var formattedBody: MCPMailHTML? { htmlSource.flatMap { try? MCPMailHTML($0) } }
+    var formattedBody: MCPMailHTML? { htmlSource.flatMap { try? MCPMailHTML($0, fromEditor: true) } }
     var validBody: Bool { htmlSource == nil || formattedBody != nil }
     /// Pictures pasted into `body`, in the order of its U+FFFC marks.
     @Published var bodyImages: [MailInlineImage] = []
@@ -471,6 +471,7 @@ struct MailComposeView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedField: FocusedField?
     @StateObject private var editorController = RichTextEditorController()
+    @State private var visualEditing = false
     @State private var originalHeight: CGFloat = 80
     @State private var showsOriginal = true
     /// The recipient field shown in full: the one being edited, or opened with "N more". Kept
@@ -533,7 +534,13 @@ struct MailComposeView: View {
                 MailFormatPicker(format: Binding(get: { model.format }, set: model.selectFormat), localization: localization)
                     .disabled(model.hasInlineImages || !model.validBody)
                     .help(model.hasInlineImages ? localization.tr("mail.format.images") : "")
-                if model.format == .html && model.htmlSource == nil {
+                if model.format == .html && model.bodyImages.isEmpty {
+                    Button(localization.tr("mail.visual.edit")) {
+                        model.dismissSuggestions()
+                        visualEditing = true
+                    }.disabled(!model.validBody)
+                }
+                if model.format == .html && model.htmlSource == nil && !visualEditing {
                     RichTextToolbar(controller: editorController)
                 }
                 Spacer(minLength: 0)
@@ -548,7 +555,7 @@ struct MailComposeView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .opacity(model.isLocked ? 0.55 : 1)
-            .disabled(model.isLocked)
+            .disabled(model.isLocked || visualEditing)
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 if model.service.ownDomain == nil, !model.allRecipients.isEmpty {
@@ -573,17 +580,23 @@ struct MailComposeView: View {
                         .onDrop(of: [.fileURL], isTargeted: nil, perform: dropFiles)
                 }
                 if model.signatureUnavailable { warning(localization.tr("mail.format.noSignature")) }
-                if model.format == .text {
+                if visualEditing {
+                    MailVisualEditor(localization: localization, format: .html,
+                                     formatted: model.formattedBody ?? (try? MCPMailHTML(MailSignature.markup(model.body))),
+                                     text: model.body.text) { edit in
+                        if let edit {
+                            model.body = RichText(plain: edit.text)
+                            model.htmlSource = edit.source
+                        }
+                        visualEditing = false
+                    }.frame(maxHeight: .infinity)
+                } else if model.format == .text {
                     TextEditor(text: Binding(get: { model.body.text }, set: { model.body = RichText(plain: $0) }))
                         .font(.system(size: 15))
                         .disabled(model.isLocked)
-                } else if let source = Binding($model.htmlSource) {
-                    TextEditor(text: source)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(minHeight: 65)
-                        .disabled(model.isLocked)
+                } else if model.htmlSource != nil {
                     if let formatted = model.formattedBody {
-                        ScrollView { MailHTMLPreview(bodyHTML: formatted) }.frame(minHeight: 75)
+                        ScrollView { MailHTMLPreview(bodyHTML: formatted) }.frame(maxHeight: .infinity)
                     } else {
                         Text(localization.tr("mail.compose.invalidHTML")).foregroundStyle(.red)
                     }
@@ -638,7 +651,7 @@ struct MailComposeView: View {
             .opacity(model.isLocked ? 0.55 : 1)
             .disabled(model.isLocked)
             Divider()
-            footer
+            if !visualEditing { footer }
         }
         .navigationTitle(title)
         .onChange(of: model.phase) { phase in

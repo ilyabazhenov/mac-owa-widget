@@ -5,6 +5,26 @@ import SwiftUI
 final class MCPMailFormatSelection: ObservableObject, Equatable {
     nonisolated static func == (lhs: MCPMailFormatSelection, rhs: MCPMailFormatSelection) -> Bool { lhs === rhs }
     @Published var value: MailBodyFormat
+    @Published var revision: MailBodyRevision?
+    @Published private(set) var editingSince: Date?
+    private var paused: TimeInterval = 0
+
+    func beginEditing() {
+        guard editingSince == nil else { return }
+        editingSince = Date()
+    }
+
+    func pausedTime(at date: Date = Date()) -> TimeInterval {
+        paused + (editingSince.map { max(0, date.timeIntervalSince($0)) } ?? 0)
+    }
+
+    func finishEditing(_ edit: MailBodyRevision?) {
+        guard editingSince != nil else { return }
+        paused = pausedTime()
+        editingSince = nil
+        if let edit { revision = edit }
+    }
+
     init(_ value: MailBodyFormat) { self.value = value }
 }
 
@@ -89,10 +109,11 @@ final class MCPMailConfirmationController: MCPMailConfirming {
         previewed = false
         return await waiter.wait(
             timeout: timeout,
+            pausedTime: { proposal.formatChoice?.pausedTime() ?? 0 },
             timeoutOutcome: { [weak self] in
                 (self?.previewed == true && proposal.canOpenDraft) ? .handedOff : .timedOut
             },
-            show: { deadline, answer in
+            show: { [weak self] deadline, answer in
                 presenter.show(
                     proposal,
                     deadline: deadline,
@@ -127,13 +148,16 @@ final class MCPMailConfirmationPanel: MCPMailConfirmationPresenting {
         let view = MCPMailConfirmationView(
             limits: size,
             formatChoice: proposal.formatChoice ?? MCPMailFormatSelection(.html),
-            resize: { [weak self] height in
+            expandedWidth: min(940, screen.width - 32),
+            resize: { [weak self] requested in
                 guard let panel = self?.panel else { return }
                 let frame = panel.frame
-                let newHeight = ceil(height)
-                guard abs(frame.height - newHeight) > 1 else { return }
-                panel.setFrame(NSRect(x: frame.minX, y: frame.midY - newHeight / 2,
-                                      width: frame.width, height: newHeight), display: true)
+                let height = ceil(requested.height)
+                let width = ceil(requested.width)
+                guard abs(frame.height - height) > 1 || abs(frame.width - width) > 1 else { return }
+                let rect = NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2,
+                                  width: width, height: height)
+                panel.setFrame(panel.constrainFrameRect(rect, to: panel.screen), display: true)
             },
             proposal: proposal,
             shownAt: Date(),
@@ -162,15 +186,25 @@ final class MCPMailConfirmationPanel: MCPMailConfirmationPresenting {
     private let previewWindow = MCPAttachmentPreviewWindow()
 }
 
-/// The letter in full, who gets it, and Send / Cancel / Open as Draft. Nothing reaches Exchange
-/// before Send; "Open as Draft" moves the text to the app's compose window, where the user sends
-/// it themselves.
+/// The Exchange draft is never sent while editing. Applying edits returns to review;
+/// opening a separate draft hands the latest revision to the compose window.
 struct MCPMailConfirmationView: View {
     static let visibleRecipientLimit = 8
 
     let limits: CGSize
     @ObservedObject var formatChoice: MCPMailFormatSelection
-    let resize: (CGFloat) -> Void
+    let expandedWidth: CGFloat
+    let resize: (CGSize) -> Void
+    @State private var expanded = false
+    private var editing: Bool { formatChoice.editingSince != nil }
+    private var showsWideBody: Bool {
+        expanded || editing || formatChoice.revision?.formatted?.fragment.contains("<table") == true
+    }
+    private var reviewedText: String { formatChoice.revision?.text ?? proposal.body }
+    private var reviewedHTML: MCPMailHTML? {
+        if let edited = formatChoice.revision { return edited.formatted }
+        return proposal.formattedBody
+    }
     let proposal: MCPMailProposal
     let shownAt: Date
     let deadline: Date
@@ -213,7 +247,11 @@ struct MCPMailConfirmationView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
-                    MCPPanelBrandBar(localization: localization) { EmptyView() }
+                    MCPPanelBrandBar(localization: localization) {
+                        Button { expanded.toggle() } label: {
+                            Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        }.buttonStyle(.borderless).help(localization.tr("mail.visual.expand"))
+                    }
                     title
                     VStack(alignment: .leading, spacing: 3) {
                         Text(proposal.subject.isEmpty ? localization.tr("mail.noSubject") : proposal.subject)
@@ -229,49 +267,14 @@ struct MCPMailConfirmationView: View {
                     if proposal.hasHiddenCharacters {
                         note(localization.tr("mcp.confirm.hiddenCharacters"), icon: "eye.trianglebadge.exclamationmark", color: .orange)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(localization.tr("mcp.mail.confirm.body"))
-                                .font(.app(.footnote, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            MailFormatPicker(format: $formatChoice.value, localization: localization)
-                                .disabled(!armed || proposal.hasInlineImages)
-                                .help(proposal.hasInlineImages ? localization.tr("mail.format.images") : "")
+                    if editing {
+                        MailVisualEditor(localization: localization, format: formatChoice.value,
+                                         formatted: reviewedHTML, text: reviewedText) { edit in
+                            formatChoice.finishEditing(edit)
                         }
-                        ScrollView {
-                            Group {
-                                if formatChoice.value == .html, let formatted = proposal.formattedBody {
-                                    MailHTMLPreview(bodyHTML: formatted)
-                                } else {
-                                    Text(verbatim: proposal.body.isEmpty ? " " : proposal.body)
-                                        .font(.app(.body))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
-                                .background(GeometryReader { proxy in
-                                    Color.clear.preference(key: MailBodyHeightKey.self, value: proxy.size.height)
-                                })
-                        }
-                        .frame(height: min(bodyBoxHeight, max(40, ceil(bodyHeight))))
-                        .scrollIndicators(.visible)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
-                        .onPreferenceChange(MailBodyHeightKey.self) { bodyHeight = $0 }
-                        // How much text there is, and a plain warning when it runs past the box: the
-                        // user approves all of it, not the part in view. Characters are counted as
-                        // scalars, so anything that draws nothing still adds to the count.
-                        HStack(spacing: 6) {
-                            Text(localization.tr("mcp.mail.confirm.size", Self.lineCount(proposal.body), proposal.body.unicodeScalars.count))
-                            if bodyHeight > bodyBoxHeight + 1 {
-                                Label(localization.tr("mcp.mail.confirm.scroll"), systemImage: "arrow.down.circle")
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                        .font(.app(.caption))
-                        .foregroundStyle(.secondary)
+                        .frame(height: max(240, bodyBoxHeight))
+                    } else {
+                        reviewBody
                     }
                     if proposal.original != nil {
                         note(localization.tr("mcp.mail.confirm.quoted"), icon: "text.quote")
@@ -309,7 +312,7 @@ struct MCPMailConfirmationView: View {
             }
 
             TimelineView(.animation(minimumInterval: 0.25)) { context in
-                let remaining = max(0, deadline.timeIntervalSince(context.date))
+                let remaining = max(0, deadline.timeIntervalSince(context.date) + formatChoice.pausedTime(at: context.date))
                 let total = max(1, deadline.timeIntervalSince(shownAt))
                 GeometryReader { geometry in
                     Rectangle()
@@ -319,12 +322,12 @@ struct MCPMailConfirmationView: View {
                 .frame(height: 2)
                 .background(Color.primary.opacity(0.08))
             }
-            footer
+            if !editing { footer }
         }
-        .frame(width: limits.width, alignment: .leading)
+        .frame(width: showsWideBody ? expandedWidth : limits.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { proxy in
-            Color.clear.onChange(of: proxy.size.height) { resize($0) }
+            Color.clear.onChange(of: proxy.size) { resize($0) }
         })
         .background(WindowDragArea())
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .windowBackgroundColor)))
@@ -350,6 +353,53 @@ struct MCPMailConfirmationView: View {
         }
     }
 
+    private var reviewBody: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(localization.tr("mcp.mail.confirm.body"))
+                    .font(.app(.footnote, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                MailFormatPicker(format: $formatChoice.value, localization: localization)
+                    .disabled(!armed || proposal.hasInlineImages)
+                    .help(proposal.hasInlineImages ? localization.tr("mail.format.images") : "")
+            }
+            ScrollView {
+                Group {
+                    if formatChoice.value == .html, let formatted = reviewedHTML {
+                        MailHTMLPreview(bodyHTML: formatted)
+                    } else {
+                        Text(verbatim: reviewedText.isEmpty ? " " : reviewedText)
+                            .font(.app(.body))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(key: MailBodyHeightKey.self, value: proxy.size.height)
+                    })
+            }
+            .frame(height: min(bodyBoxHeight, max(40, ceil(bodyHeight))))
+            .scrollIndicators(.visible)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+            .onPreferenceChange(MailBodyHeightKey.self) { bodyHeight = $0 }
+            // How much text there is, and a plain warning when it runs past the box: the
+            // user approves all of it, not the part in view. Characters are counted as
+            // scalars, so anything that draws nothing still adds to the count.
+            HStack(spacing: 6) {
+                Text(localization.tr("mcp.mail.confirm.size", Self.lineCount(reviewedText), reviewedText.unicodeScalars.count))
+                if bodyHeight > bodyBoxHeight + 1 {
+                    Label(localization.tr("mcp.mail.confirm.scroll"), systemImage: "arrow.down.circle")
+                        .foregroundStyle(.orange)
+                }
+            }
+            .font(.app(.caption))
+            .foregroundStyle(.secondary)
+        }
+    }
+
     private var kindKey: String {
         switch proposal.kind {
         case .new: "mcp.mail.confirm.title.new"
@@ -370,7 +420,7 @@ struct MCPMailConfirmationView: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             TimelineView(.animation(minimumInterval: 0.25)) { context in
-                let remaining = max(0, deadline.timeIntervalSince(context.date))
+                let remaining = max(0, deadline.timeIntervalSince(context.date) + formatChoice.pausedTime(at: context.date))
                 Text(localization.tr("mcp.confirm.countdown", Int(remaining.rounded(.up))))
                     .font(.app(.footnote).monospacedDigit())
                     .foregroundStyle(remaining <= 10 ? .orange : .secondary)
@@ -438,8 +488,12 @@ struct MCPMailConfirmationView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
+            Button(localization.tr("mail.visual.edit")) { formatChoice.beginEditing() }
+                .disabled(!armed)
+                .fixedSize()
             if proposal.canOpenDraft {
-                Button(localization.tr("mcp.mail.confirm.edit"), action: onEdit)
+                Button(action: onEdit) { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel(localization.tr("mcp.mail.confirm.edit"))
                     .buttonStyle(.borderless)
                     .disabled(!armed)
                     .foregroundStyle(Color.accentColor)
@@ -461,7 +515,7 @@ struct MCPMailConfirmationView: View {
             }
                 .buttonStyle(.borderedProminent)
                 .tint(proposal.hasExternalRecipients || proposal.hasNewRecipients ? .orange : .accentColor)
-                .disabled(sendCountdown > 0)
+                .disabled(editing || sendCountdown > 0)
                 .help(sendCountdown > 0 ? localization.tr("mcp.mail.confirm.wait") : "")
                 .fixedSize()
         }

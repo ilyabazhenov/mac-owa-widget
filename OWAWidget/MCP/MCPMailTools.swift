@@ -1421,6 +1421,8 @@ final class MCPMailTools {
         if answer != .confirmed { discardDraft(prepared.draft, account) }
         if answer == .rejected || answer == .timedOut { lastDecline = clock() }
         let finalFormat = proposal.hasInlineImages ? format : choice.value
+        let edit = choice.revision
+        let mustReplace = finalFormat != format || edit != nil
         switch answer {
         case .confirmed:
             // Settings or the client's mail access may have changed while the panel was open.
@@ -1436,6 +1438,11 @@ final class MCPMailTools {
             request.bodyFormat = finalFormat
             request.htmlSource = requestedFormat == .string("html") ? source : nil
             request.includeSignature = useSignature && request.htmlSource == nil
+            if let edit {
+                request.body = edit.text
+                request.htmlSource = edit.source
+                request.includeSignature = false
+            }
             if let html = original?.bodyHTML { request.originalDocument = MailHTMLDocument.document(body: html) }
             var lost: [String] = []
             for file in files {
@@ -1471,7 +1478,7 @@ final class MCPMailTools {
         // Past "Send" the request finishes even if the client cancels: a half-known outcome is
         // the worst one for an email.
         // Every request of the send is paid for up front: the warm-up and each file, then SendItem.
-        let sendRequests = (files.isEmpty ? 1 : files.count + 2) + (finalFormat == format ? 0 : 2)
+        let sendRequests = (files.isEmpty ? 1 : files.count + 2) + (mustReplace ? 2 : 0)
         guard accessGuard.permitRequest(count: sendRequests) == nil, let provider = calendarService.mailProvider(accountID: account.id) else {
             discardDraft(prepared.draft, account)
             return .failure(.offline, "OWA Widget could not reach Exchange right now. Nothing was sent.")
@@ -1488,13 +1495,18 @@ final class MCPMailTools {
             await guardRef.acquireSlot()
             defer { guardRef.releaseSlot() }
             var target = draft
-            if finalFormat != format {
-                // Never send the old draft after the user changes format in the panel.
+            if mustReplace {
+                // An edit invalidates the prepared draft even when the format stays the same.
                 discardDraft(draft, account)
                 guard canSend() else { throw ToolError.settingOff(.prepareMail, Self.sendDisabledMessage) }
                 var replacement = draftRequest
                 replacement.bodyFormat = finalFormat
-                replacement.formattedBody = finalFormat == .html ? formatted : nil
+                if let edit {
+                    replacement.body = RichText(plain: edit.text)
+                    replacement.formattedBody = finalFormat == .html ? edit.formatted : nil
+                } else {
+                    replacement.formattedBody = finalFormat == .html ? formatted : nil
+                }
                 let ref: MailItemRef
                 do {
                     guard let saved = try await provider.mailSend(replacement) else { throw MailError.recipientsUnverified }

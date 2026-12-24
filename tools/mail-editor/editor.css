@@ -1,0 +1,214 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: white;
+  color: #191919;
+  font:
+    13px -apple-system,
+    system-ui,
+    sans-serif;
+}
+header,
+aside {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px;
+  flex-wrap: wrap;
+  background: #f4f5f7;
+  border-bottom: 1px solid #dfe1e6;
+}
+[hidden] {
+  display: none;
+}
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  height: 26px;
+  min-width: 26px;
+  padding: 2px 6px;
+}
+button {
+  cursor: pointer;
+}
+button:hover,
+select:hover {
+  background: #e2e5eb;
+}
+button[aria-pressed="true"] {
+  color: #0056b8;
+  background: #dbeaff;
+}
+button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+select,
+input {
+  border-color: #d4d7de;
+  background: white;
+}
+input {
+  flex: 1;
+}
+input:invalid {
+  border-color: #bd332a;
+}
+main {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.ProseMirror {
+  outline: none;
+  padding: 12px 14px;
+  min-height: 100%;
+  font:
+    11pt Calibri,
+    Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+p {
+  margin: 0 0 0.7em;
+}
+li > p,
+td > p,
+th > p {
+  margin: 0;
+}
+table {
+  border-collapse: collapse;
+  min-width: 50%;
+}
+td,
+th {
+  border: 1px solid #888;
+  padding: 4px;
+  min-width: 48px;
+  position: relative;
+}
+blockquote {
+  border-left: 3px solid #aaa;
+  margin: 8px 0;
+  padding-left: 12px;
+}
+a {
+  color: #075ec2;
+}
+@media (prefers-color-scheme: dark) {
+  header,
+  aside {
+    background: #292a2e;
+    color: #eee;
+    border-color: #404147;
+  }
+  input,
+  select {
+    background: #3b3c41;
+    border-color: #525359;
+  }
+  button:hover,
+  select:hover {
+    background: #43464c;
+  }
+}
+[data-align="left"] {
+  text-align: left;
+}
+[data-align="right"] {
+  text-align: right;
+}
+[data-align="center"] {
+  text-align: center;
+}
+[data-color="#164eaa"] {
+  color: #164eaa;
+}
+[data-color="#a61b29"] {
+  color: #a61b29;
+}
+[data-color="#116438"] {
+  color: #116438;
+}
+[data-color="#663399"] {
+  color: #663399;
+}
+[data-bg="#fff2a8"] {
+  background-color: #fff2a8;
+}
+[data-bg="#d2efdc"] {
+  background-color: #d2efdc;
+}
+[data-bg="#dbeafe"] {
+  background-color: #dbeafe;
+}
+[data-size="9pt"] {
+  font-size: 9pt;
+}
+[data-size="11pt"] {
+  font-size: 11pt;
+}
+[data-size="13pt"] {
+  font-size: 13pt;
+}
+[data-size="16pt"] {
+  font-size: 16pt;
+}
+[data-size="20pt"] {
+  font-size: 20pt;
+}
+[data-size="24pt"] {
+  font-size: 24pt;
+}
+header {
+  padding: 7px 8px;
+  gap: 4px;
+  box-shadow: 0 1px 3px #00000008;
+  z-index: 1;
+}
+header button {
+  font-size: 14px;
+}
+header select {
+  field-sizing: content;
+  max-width: 96px;
+  font-size: 12px;
+}
+header select:nth-of-type(2) {
+  width: 51px;
+}
+header button:nth-of-type(5),
+header button:nth-of-type(9) {
+  margin-left: 4px;
+}
+header button:nth-of-type(9),
+header button:nth-of-type(10) {
+  font: 18px Arial;
+}
+header button:nth-of-type(11) {
+  font-size: 12px;
+  text-decoration: underline;
+}
+.ProseMirror table {
+  table-layout: auto;
+  width: auto;
+}
+.ProseMirror td,
+.ProseMirror th {
+  min-width: 50px;
+}
+.ProseMirror a {
+  cursor: text;
+}
