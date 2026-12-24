@@ -92,8 +92,23 @@ final class MCPLANTests: XCTestCase {
         let lan = MCPLAN(load: { config }, persist: { _ in true })
         lan.start(enabled: true) { _, _, _ in LANResponse(200) }
         defer { lan.setRunning(false) }
+        let original = lan.config
+        lan.updateHosts(["10.2.3.4", "10.2.3.5"])
+        var expected = original
+        expected.hosts = ["10.2.3.4", "10.2.3.5"]
+        XCTAssertEqual(lan.config, expected)
+        lan.updateHosts([])
+        lan.updateHosts([peer])
+        lan.updateHosts(["8.8.8.8"])
+        XCTAssertEqual(lan.config, expected)
+        let nonce = String(repeating: "a", count: 64)
+        let probe = LANRequest(path: "/probe", authorization: nil, body: try JSONEncoder().encode(["nonce": nonce]))
+        let proof = await lan.route(probe, from: peer)
+        XCTAssertEqual(String(decoding: proof.body, as: UTF8.self), "15393dddd237211479e1ca6fcb3e4feef545784646815d38e44bc88e738a0547")
         XCTAssertFalse(lan.admits(other))
         lan.open()
+        let refused = await lan.route(probe, from: other)
+        XCTAssertEqual(refused.status, 403)
         XCTAssertTrue(lan.admits(other))
         XCTAssertFalse(lan.admits("127.0.0.1"))
         let call = LANRequest(path: "/mcp", authorization: "Bearer " + token, body: Data())

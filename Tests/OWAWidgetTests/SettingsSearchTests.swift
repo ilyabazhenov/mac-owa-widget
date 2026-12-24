@@ -79,7 +79,7 @@ final class SettingsSearchTests: XCTestCase {
     private static func isValueText(_ key: String) -> Bool {
         let valueParts = [
             ".status.", ".before", ".group.top", ".group.bottom", ".preview", ".minutes",
-            "lan.expires", "lan.failed", "lan.task",
+            "lan.expires", "lan.failed", "lan.task", "lan.switchTask",
             "mcp.clients.", "mcp.connect.", "mcp.approve.", "mcp.journal.", "about.version",
             "settings.accounts.empty", "settings.accounts.remove", "settings.account.",
         ]

@@ -80,6 +80,7 @@ bundle: build
 	if [ -d "$$RESOURCE_BUNDLE" ]; then cp -R "$$RESOURCE_BUNDLE" $(APP_PATH)/Contents/Resources/; fi
 	@if [ -d "$(SRC_DIR)/Resources" ]; then cp -R $(SRC_DIR)/Resources/*.lproj $(APP_PATH)/Contents/Resources/; fi
 	@if [ -f "$(SRC_DIR)/Resources/AppIcon.icns" ]; then cp "$(SRC_DIR)/Resources/AppIcon.icns" "$(APP_PATH)/Contents/Resources/AppIcon.icns"; fi
+	@cp scripts/owa_lan.py "$(APP_PATH)/Contents/Resources/owa_lan.txt"
 	@printf 'APPL????' > $(APP_PATH)/Contents/PkgInfo
 	@# Embed Sparkle.framework so the auto-updater works at runtime.
 	@if [ ! -d "$(SPARKLE_FRAMEWORK)" ]; then \

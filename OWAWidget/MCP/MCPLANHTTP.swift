@@ -20,7 +20,7 @@ struct LANRequest: Sendable {
         guard parts.count == 3, parts[2] == "HTTP/1.1" else { throw Failure.invalid }
         guard parts[0] == "POST" else { throw Failure.method }
         let path = ["/mcp?codemode=false", "/mcp?codemode=true"].contains(parts[1]) ? "/mcp" : parts[1]
-        guard ["/pair", "/pair/status", "/mcp"].contains(path) else { throw Failure.invalid }
+        guard ["/pair", "/pair/status", "/probe", "/mcp"].contains(path) else { throw Failure.invalid }
         var fields = [String: String]()
         for line in lines.dropFirst() {
             guard let index = line.firstIndex(of: ":") else { throw Failure.invalid }

@@ -132,6 +132,18 @@ final class MCPLAN: ObservableObject {
         refresh()
     }
 
+    func updateHosts(_ hosts: [String]) {
+        guard !config.hosts.isEmpty, deadline == nil,
+              LANConfig.addresses(hosts.joined(separator: ",")) == hosts,
+              !hosts.contains(config.peer) else { return }
+        var next = config
+        next.hosts = hosts
+        saveFailed = !persist(next)
+        guard !saveFailed else { return }
+        config = next
+        refresh()
+    }
+
     private func refresh() {
         if let deadline, deadline <= Date() { cancel() }
         guard running, !config.hosts.isEmpty else {
@@ -191,6 +203,18 @@ final class MCPLAN: ObservableObject {
 
     func route(_ request: LANRequest, from peer: String) async -> LANResponse {
         guard admits(peer) else { return LANResponse(403) }
+        if request.path == "/probe" {
+            guard peer == config.peer, config.expires > Date(), let digest = config.digest,
+                  LANConfig.hex(digest),
+                  let data = try? JSONDecoder().decode([String:String].self, from: request.body),
+                  let nonce = data["nonce"], LANConfig.hex(nonce) else { return LANResponse(403) }
+            let bytes = stride(from: 0, to: 64, by: 2).compactMap {
+                UInt8(digest.dropFirst($0).prefix(2), radix: 16)
+            }
+            let proof = HMAC<SHA256>.authenticationCode(for: Data(("owa-lan-v1:" + nonce).utf8),
+                                                         using: SymmetricKey(data: Data(bytes)))
+            return LANResponse(200, Data(proof.map { String(format: "%02x", $0) }.joined().utf8))
+        }
         if request.path != "/mcp" { return pair(request, from: peer) }
         guard config.peer == peer, config.accepts(request.authorization, now: Date()), let dispatch else { return LANResponse(401) }
         let response = await dispatch(request.body, peer, config.mail)
