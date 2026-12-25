@@ -102,7 +102,7 @@ final class MCPErrorCodeTests: XCTestCase {
     }
 
     func testRateLimitIsItsOwnCode() {
-        XCTAssertEqual(MCPAccessGuard.Denial.rateLimited.error.code, .rateLimited)
+        XCTAssertEqual(MCPAccessGuard.Denial.rateLimited(scope: "test", seconds: 1).error.code, .rateLimited)
         XCTAssertEqual(MCPAccessGuard.Denial.blocked(MCPToolError(.authFailed, "x")).error.code, .authFailed)
     }
 }

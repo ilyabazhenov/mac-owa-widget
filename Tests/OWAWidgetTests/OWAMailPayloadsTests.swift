@@ -28,6 +28,12 @@ final class OWAMailPayloadsTests: XCTestCase {
         XCTAssertEqual(paging["MaxEntriesReturned"] as? Int, 25)
         XCTAssertEqual(first["ShapeName"] as? String, "ConversationListView")
         XCTAssertEqual(first["ViewFilter"] as? String, "All")
+        for (filter, raw) in [(MailListFilter.flagged, "Flagged"), (.hasAttachment, "HasAttachment")] {
+            let filtered = try body(OWAMailPayloads.findConversation(
+                folder: OWAMailPayloads.distinguishedFolderID(.inbox), cursor: .first, filter: filter, sentItems: false, timeZoneID: zone
+            ))
+            XCTAssertEqual(filtered["ViewFilter"] as? String, raw)
+        }
 
         let next = try body(OWAMailPayloads.findConversation(
             folder: OWAMailPayloads.folderID("F1"), cursor: .after(instanceKey: "KEY"), filter: .unread, sentItems: true, timeZoneID: zone

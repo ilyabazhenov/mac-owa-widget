@@ -100,6 +100,7 @@ enum MCPSettingID: String, Sendable, CaseIterable {
 struct MCPToolError: Error, Equatable, Sendable {
     let code: MCPErrorCode
     let message: String
+    private(set) var retryAfter: Int?
     private(set) var setting: MCPSettingID?
     /// `setting`'s title in the app's language when the refusal was made.
     private(set) var settingTitle: String?
@@ -107,6 +108,12 @@ struct MCPToolError: Error, Equatable, Sendable {
     init(_ code: MCPErrorCode, _ message: String) {
         self.code = code
         self.message = message
+    }
+
+    static func rateLimit(scope: String, seconds: Int) -> MCPToolError {
+        var error = MCPToolError(.rateLimited, "OWA Widget reached its local MCP limit (\(scope)). Retry in \(seconds) s or narrow the request.")
+        error.retryAfter = seconds
+        return error
     }
 
     /// An argument mistake: the most common refusal.
@@ -128,6 +135,7 @@ struct MCPToolError: Error, Equatable, Sendable {
     func appending(_ tail: String) -> MCPToolError {
         var error = MCPToolError(code, message + tail)
         error.setting = setting
+        error.retryAfter = retryAfter
         error.settingTitle = settingTitle
         return error
     }
