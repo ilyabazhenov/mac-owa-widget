@@ -362,11 +362,13 @@ extension MCPToolRegistry {
         MCPToolDefinition(
             name: "list_mail",
             title: "List mail",
-            description: "Conversations (threads) in a folder, newest first: `thread_id`, subject, senders (`from`; recipients `to` in Sent), last received time, message and unread counts, attachments flag, a short preview, `from_system` for automated senders and `you_replied` when the user has written in it. " + listMeetingDescription + " Use `unread_only` for \"what's new\", `only` for people, systems or awaiting-reply, `since` to stop at a date, `next_cursor` to continue. Reading does not mark anything as read. " + untrusted,
+            description: "Conversations (threads) in a folder, newest first: `thread_id`, subject, senders (`from`; recipients `to` in Sent), last received time, message and unread counts, attachments flag, a short preview, `from_system` for automated senders and `you_replied` when the user has written in it. " + listMeetingDescription + " Prefer `flagged_only` for follow-up flags and `has_attachments` for attachments. Exchange applies one of these or `unread_only` per request. Keep filters with the cursor. Avoid scanning folders: use search_mail for senders, dates or keywords. On rate_limited respect retry_after (seconds). Use `unread_only` for \"what's new\", `only` for people, systems or awaiting-reply, `since` to stop at a date, `next_cursor` to continue. Reading does not mark anything as read. " + untrusted,
             inputSchema: [
                 "type": "object",
                 "properties": [
                     "folder": ["type": "string", "description": "inbox (default), sent, drafts, deleted, junk, archive, a folder name, or folder_id from list_mail_folders."],
+                    "flagged_only": ["type": "boolean", "description": "Only conversations with active follow-up flags. Default false."],
+                    "has_attachments": ["type": "boolean", "description": "True selects conversations with attachments. False or omitted leaves attachments unrestricted."],
                     "unread_only": ["type": "boolean", "description": "Only conversations with unread messages. Default false."],
                     "only": ["type": "string", "enum": ["people", "systems", "awaiting_reply"], "description": "Only conversations from people (not from systems), only from systems (CI, trackers, no-reply and other automated senders, as `from_system`), or only people's conversations the user has not written in yet."],
                     "since": ["type": "string", "description": .string(dateDescription + " Stop at conversations last updated before this.")],

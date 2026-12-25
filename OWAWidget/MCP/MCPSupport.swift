@@ -119,6 +119,11 @@ struct MCPTokenBucket: Sendable {
         take(1, now: now)
     }
 
+    /// After a failed take, the earliest retry assuming no other traffic.
+    func retrySeconds(for count: Int) -> Int {
+        max(1, Int(ceil((Double(count) - tokens) / refillPerSecond)))
+    }
+
     /// All `count` tokens or none.
     mutating func take(_ count: Int, now: Date) -> Bool {
         let elapsed = max(0, now.timeIntervalSince(updatedAt))

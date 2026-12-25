@@ -814,8 +814,19 @@ final class MCPMailTools {
 
     private func listMail(_ arguments: [String: JSONValue], _ coder: MCPDateCoder) async throws -> MCPToolResult {
         let account = try mailAccount(arguments)
+        let options: [(String, MailListFilter)] = [
+            ("flagged_only", .flagged), ("has_attachments", .hasAttachment), ("unread_only", .unread)
+        ]
+        var selected = MailListFilter.all
+        for (key, value) in options {
+            guard let argument = arguments[key] else { continue }
+            guard let enabled = argument.boolValue else { throw ToolError("`\(key)` must be a boolean") }
+            guard enabled else { continue }
+            guard selected == .all else { throw ToolError("Choose only one of flagged_only, has_attachments and unread_only") }
+            selected = value
+        }
+        let filter = selected
         let folder = try await folderRef(arguments["folder"]?.stringValue, account)
-        let unreadOnly = arguments["unread_only"]?.boolValue ?? false
         let limit = try optionalInt(arguments, "limit", range: 1...50) ?? 20
         let only = arguments["only"]?.stringValue
         guard only == nil || only == "people" || only == "systems" || only == "awaiting_reply" else {
@@ -848,15 +859,24 @@ final class MCPMailTools {
         // (or, with none kept, leave no cursor and make the folder look done).
         var lastLooked: String?
         var total: Int?
+        var retryAfter: Int?
         // At most two pages per call: the model asks again with `next_cursor` for more.
         pages: for _ in 0..<2 {
             guard let page = next, collected.count < limit, !reachedSince else { break }
-            let filter: MailListFilter = unreadOnly ? .unread : .all
+            if let denial = accessGuard.permitRequest(listPage: true) {
+                let error = denial.error
+                MCPDebugLog.log("list_mail filter=\(filter.rawValue) cursor=\(arguments["cursor"] != nil) pages=\(pagesRead) code=\(error.code.rawValue) retry=\(error.retryAfter ?? 0)")
+                if pagesRead > 0, let seconds = error.retryAfter {
+                    retryAfter = seconds
+                    break
+                }
+                throw error
+            }
             // Exchange starts a page after a cursor with the conversation it was asked after,
             // already given (or left out) at the end of the previous page or call.
-            let loaded = try await request(account, context: "mcp.mail.list") {
+            let loaded = try await perform(account, context: "mcp.mail.list", {
                 try await $0.mailConversations(in: folder, cursor: page, filter: filter)
-            }.droppingAnchor(of: page)
+            }).droppingAnchor(of: page)
             pagesRead += 1
             total = total ?? loaded.totalInView
             next = loaded.nextCursor
@@ -893,7 +913,10 @@ final class MCPMailTools {
         let hasMore = !reachedSince && (next != nil || leftOnPage)
         if hasMore, let lastLooked {
             result["next_cursor"] = .string(handle(lastLooked))
-            if only != nil, collected.count < limit {
+            if let seconds = retryAfter {
+                result["retry_after"] = .int(Int64(seconds))
+                result["note"] = .string("OWA Widget paused this listing. Continue with next_cursor in \(seconds) s.")
+            } else if only != nil, collected.count < limit {
                 result["note"] = .string(
                     "Read \(pagesRead) pages of the folder, the most for one call: left out \(skipped) conversations that do not match `only`, kept \(collected.count). "
                         + "Older conversations were not looked at yet: go on with `next_cursor`."

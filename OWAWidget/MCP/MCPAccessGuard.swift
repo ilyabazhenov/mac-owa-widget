@@ -15,12 +15,12 @@ import Foundation
 final class MCPAccessGuard {
     enum Denial: Equatable {
         case blocked(MCPToolError)
-        case rateLimited
+        case rateLimited(scope: String, seconds: Int)
 
         var error: MCPToolError {
             switch self {
             case .blocked(let error): error
-            case .rateLimited: MCPToolError(.rateLimited, "Too many requests to Exchange in the last minute. Wait a minute and retry, or narrow the request.")
+            case .rateLimited(let scope, let seconds): .rateLimit(scope: scope, seconds: seconds)
             }
         }
 
@@ -33,22 +33,35 @@ final class MCPAccessGuard {
     private let calendarService: CalendarService
     private let clock: () -> Date
     private var bucket: MCPTokenBucket
+    // A folder walk can burst, then consumes at most a third of the shared refill.
+    private var listPages: MCPTokenBucket
     private var active = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(calendarService: CalendarService, clock: @escaping () -> Date = { Date() }) {
         self.calendarService = calendarService
         self.clock = clock
+        self.listPages = MCPTokenBucket(capacity: 30, perMinute: 20, now: clock())
         self.bucket = MCPTokenBucket(capacity: Self.requestsPerMinute, perMinute: Self.requestsPerMinute, now: clock())
     }
 
     /// Takes `count` requests from the budget, or says why not. An operation that may fan out
     /// into several Exchange requests takes them all up front.
-    func permitRequest(count: Int = 1) -> Denial? {
+    func permitRequest(count: Int = 1, listPage: Bool = false) -> Denial? {
         if let block = Self.blockError(calendarService.syncStatus) {
             return .blocked(block)
         }
-        return bucket.take(count, now: clock()) ? nil : .rateLimited
+        let now = clock()
+        // Charge both buckets atomically. Rejected scans must not starve search.
+        var pages = listPages
+        if listPage, !pages.take(now: now) {
+            return .rateLimited(scope: "list_mail pages", seconds: pages.retrySeconds(for: 1))
+        }
+        guard bucket.take(count, now: now) else {
+            return .rateLimited(scope: "shared Exchange requests", seconds: bucket.retrySeconds(for: count))
+        }
+        if listPage { listPages = pages }
+        return nil
     }
 
     func acquireSlot() async {

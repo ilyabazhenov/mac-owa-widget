@@ -537,6 +537,8 @@ struct MailItemPage: Sendable {
 }
 
 enum MailListFilter: String, Sendable {
+    case flagged = "Flagged"
+    case hasAttachment = "HasAttachment"
     case all = "All"
     case unread = "Unread"
 }

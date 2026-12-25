@@ -73,7 +73,12 @@ final class MCPMailToolsTests: XCTestCase {
         func mailConversations(in folder: MailFolderRef, cursor: MailListCursor, filter: MailListFilter) async throws -> MailConversationPage {
             calls.append("list:\(filter.rawValue)")
             listCursors.append(cursor)
-            let list = filter == .unread ? conversations.filter(\.isUnread) : conversations
+            let list = switch filter {
+            case .all: conversations
+            case .unread: conversations.filter(\.isUnread)
+            case .flagged: conversations.filter(\.isFlagged)
+            case .hasAttachment: conversations.filter(\.hasAttachments)
+            }
             guard let listPageSize else { return MailConversationPage(conversations: list, totalInView: list.count, nextCursor: nil) }
             var start = 0
             if case .after(let key) = cursor, let index = list.firstIndex(where: { $0.instanceKey == key }) { start = index }
@@ -346,6 +351,47 @@ final class MCPMailToolsTests: XCTestCase {
         XCTAssertTrue(calls.isEmpty)
     }
 
+    func testServerListFilters() async throws {
+        let tools = makeTools()
+        for args: [String: JSONValue] in [["flagged_only": true, "unread_only": true], ["has_attachments": "yes"]] {
+            let result = await tools.call(name: "list_mail", arguments: args, client: nil)
+            XCTAssertRefusal(result, .invalidArgument)
+        }
+        let attachments = try object(await tools.call(name: "list_mail", arguments: ["has_attachments": true], client: nil))
+        XCTAssertEqual(try threadIDs(attachments).count, 1)
+        let rows = mixedResults(4, peopleEvery: 1, flagged: true)
+        await provider.set(conversations: mixedResults(100, peopleEvery: 1) + rows, threads: [])
+        await provider.setListPageSize(3)
+        let flagged = try object(await tools.call(name: "list_mail", arguments: ["flagged_only": true], client: nil))
+        XCTAssertEqual(try threadIDs(flagged).count, 4)
+        XCTAssertNil(flagged["next_cursor"])
+        let calls = await provider.calls
+        XCTAssertEqual(calls, ["list:HasAttachment", "list:Flagged", "list:Flagged"])
+    }
+
+    func testListingBudgetProtectsSearch() async throws {
+        var now = Self.fixtureNow
+        let guardrail = MCPAccessGuard(calendarService: service, clock: { now })
+        let tools = makeTools(accessGuard: guardrail)
+        for _ in 0..<29 { XCTAssertNil(guardrail.permitRequest(listPage: true)) }
+        await provider.set(conversations: mixedResults(4, peopleEvery: 1), threads: [])
+        await provider.setListPageSize(3)
+        let first = try object(await tools.call(name: "list_mail", arguments: [:], client: nil))
+        XCTAssertEqual(try threadIDs(first).count, 3)
+        XCTAssertEqual(first["retry_after"], 3)
+        let cursor = try XCTUnwrap(first["next_cursor"])
+        let denied = await tools.call(name: "list_mail", arguments: ["cursor": cursor], client: nil)
+        XCTAssertRefusal(denied, .rateLimited)
+        XCTAssertEqual(denied.json["structuredContent"]?["source"], "owa_widget")
+        XCTAssertEqual(denied.json["structuredContent"]?["retry_after"], 3)
+        XCTAssertNil(guardrail.permitRequest(count: 30))
+        XCTAssertEqual(guardrail.permitRequest(count: 2)?.error.retryAfter, 2)
+        now.addTimeInterval(3)
+        let last = try object(await tools.call(name: "list_mail", arguments: ["cursor": cursor], client: nil))
+        XCTAssertEqual(try Set(threadIDs(first) + threadIDs(last)).count, 4)
+        XCTAssertNil(last["next_cursor"])
+    }
+
     func testListThenReadThreadWithShortIDs() async throws {
         let tools = makeTools()
         let list = try object(await tools.call(name: "list_mail", arguments: ["unread_only": true], client: nil))
@@ -536,7 +582,7 @@ final class MCPMailToolsTests: XCTestCase {
 
     /// `count` search results, newest first: one in `peopleEvery` from a person, the rest
     /// notifications (Jira, Confluence) as a live search for "панель" showed.
-    private func mixedResults(_ count: Int, peopleEvery: Int) -> [MailConversationSummary] {
+    private func mixedResults(_ count: Int, peopleEvery: Int, flagged: Bool = false) -> [MailConversationSummary] {
         (0..<count).map { index in
             let person = index.isMultiple(of: peopleEvery)
             return MailConversationSummary(
@@ -544,7 +590,7 @@ final class MCPMailToolsTests: XCTestCase {
                 senders: [person ? "Логинов Николай Юрьевич" : "confluence-noreply@example.com"], recipients: ["Баженов Илья Андреевич"],
                 lastDelivery: Date(timeIntervalSince1970: 1_792_000_000 - Double(index) * 3_600), messageCount: 1,
                 unreadCount: 0, hasAttachments: false, importance: .normal, preview: "панель", itemRefs: [], categories: [],
-                isFlagged: false, isProtected: false, instanceKey: "KEY-M\(index)", parentFolderID: "F-INBOX-FULL-ID-0000000000"
+                isFlagged: flagged, isProtected: false, instanceKey: "KEY-M\(index)", parentFolderID: "F-INBOX-FULL-ID-0000000000"
             )
         }
     }

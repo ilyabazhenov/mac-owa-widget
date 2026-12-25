@@ -72,6 +72,10 @@ struct MCPToolResult: Sendable, Equatable {
                 "error_code": .string(error.code.rawValue),
                 "message": .string(error.message),
             ]
+            if let seconds = error.retryAfter {
+                fields["source"] = "owa_widget"
+                fields["retry_after"] = .int(Int64(seconds))
+            }
             if let setting = error.setting {
                 fields["setting_id"] = .string(setting.rawValue)
                 if let title = error.settingTitle { fields["setting"] = .string(title) }
