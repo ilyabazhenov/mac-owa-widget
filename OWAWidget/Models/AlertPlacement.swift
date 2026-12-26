@@ -18,4 +18,24 @@ enum AlertPlacement {
         let y = min(screen.maxY - size.height, max(screen.minY, proposed.minY))
         return CGPoint(x: x, y: y)
     }
+
+    /// Keep a reachable header even when no gap is large enough. Prefer a
+    /// free position near the chosen corner before allowing any overlap.
+    static func stackedOrigin(preferred: CGPoint, size: CGSize, screen: CGRect,
+                              neighbours: [CGRect], fromTop: Bool, gap: CGFloat = 8) -> CGPoint {
+        func constrained(_ y: CGFloat) -> CGPoint {
+            origin(topLeft: CGPoint(x: preferred.x, y: y + size.height), size: size, screens: [screen])
+        }
+        let start = constrained(preferred.y)
+        let obstacles = neighbours.filter { screen.intersects($0) }
+        let candidates = obstacles.map { fromTop ? $0.minY - size.height - gap : $0.maxY + gap }
+        let positions = [start.y] + candidates.sorted { fromTop ? $0 > $1 : $0 < $1 }
+        for y in positions {
+            let point = constrained(y)
+            let frame = CGRect(origin: point, size: size)
+            if !obstacles.contains(where: { frame.intersects($0) }) { return point }
+        }
+        // If they must overlap, put the new panel on-screen above its neighbour.
+        return start
+    }
 }

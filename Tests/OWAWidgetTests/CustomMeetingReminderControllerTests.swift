@@ -66,6 +66,44 @@ final class CustomMeetingReminderControllerTests: XCTestCase {
         XCTAssertNil(currentDismissWorkItem(on: controller))
     }
 
+    func testMergedReminderRetainsManualPositionAndNewPanelStartsAtDefault() async throws {
+        let controller = CustomMeetingReminderController()
+        defer { controller.cancelAll(closeActiveReminder: true) }
+        UserDefaults.standard.set(0.05, forKey: debugDelayKey)
+        let first = makeDebugEvent(id: "debug-reminder-position-first")
+        controller.reschedule(events: [first], leadMinutes: 1, localization: .english, sound: .none)
+        try await waitForVisibleBanner(on: controller)
+        let panel = try XCTUnwrap(currentPanel(on: controller) as? MovableAlertPanel)
+        let frame = try XCTUnwrap(panel.screen?.visibleFrame)
+        let anchor = CGPoint(x: frame.midX - panel.frame.width / 2, y: frame.maxY - 70)
+        XCTAssertFalse(panel.restoreDraggedPosition())
+        panel.manualTopLeft = anchor
+        XCTAssertTrue(panel.restoreDraggedPosition())
+
+        let second = makeDebugEvent(id: "debug-reminder-position-second")
+        controller.reschedule(events: [second], leadMinutes: 1, localization: .english, sound: .none)
+        let deadline = Date() + 2
+        while Date() < deadline {
+            let items = Mirror(reflecting: controller).descendant("currentDisplayedItems") as? [MeetingReminderItem]
+            if items?.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let items = Mirror(reflecting: controller).descendant("currentDisplayedItems") as? [MeetingReminderItem]
+        XCTAssertEqual(items?.count, 2)
+        XCTAssertTrue(currentPanel(on: controller) === panel)
+        let expected = AlertPlacement.origin(topLeft: anchor, size: panel.frame.size, screens: [frame])
+        XCTAssertEqual(panel.frame.minX, expected.x, accuracy: 1)
+        XCTAssertEqual(panel.frame.minY, expected.y, accuracy: 1)
+
+        controller.cancelAll(closeActiveReminder: true)
+        let fresh = makeDebugEvent(id: "debug-reminder-position-new")
+        controller.reschedule(events: [fresh], leadMinutes: 1, localization: .english, sound: .none)
+        try await waitForVisibleBanner(on: controller)
+        let next = try XCTUnwrap(currentPanel(on: controller) as? MovableAlertPanel)
+        XCTAssertFalse(next === panel)
+        XCTAssertNil(next.manualTopLeft)
+    }
+
     // MARK: - Duplicate suppression
 
     func testSecondRescheduleForSameEventWhilePanelIsVisibleDoesNotCreateDuplicatePanel() async throws {

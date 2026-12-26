@@ -300,7 +300,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
     }
 
     private func showPanel() {
-        let panel = NSPanel(
+        let panel = MovableAlertPanel(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 160),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
             backing: .buffered,
@@ -370,21 +370,19 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
     /// Same corner as the meeting reminder, stacked next to it when that one is on screen: two
     /// panels on top of each other would hide the older one completely.
     private func position(_ panel: NSPanel, size: NSSize) {
+        if (panel as? MovableAlertPanel)?.restoreDraggedPosition() == true { return }
         guard let screen = NotificationScreenPolicy.current.resolve() else { return }
         let placement = NotificationPosition.current
         let margin: CGFloat = 16
-        let gap: CGFloat = 8
-        var origin = placement.origin(in: screen.visibleFrame, contentSize: size, margin: margin)
+        let origin = placement.origin(in: screen.visibleFrame, contentSize: size, margin: margin)
 
         let neighbours = NSApp.windows.filter {
             $0 !== panel && $0 is NSPanel && $0.isVisible && $0.level == .floating
         }
-        for neighbour in neighbours where neighbour.frame.intersects(NSRect(origin: origin, size: size)) {
-            origin.y = placement.isTop
-                ? neighbour.frame.minY - size.height - gap
-                : neighbour.frame.maxY + gap
-        }
-        panel.setFrameOrigin(origin)
+        panel.setFrameOrigin(AlertPlacement.stackedOrigin(
+            preferred: origin, size: size, screen: screen.visibleFrame,
+            neighbours: neighbours.map(\.frame), fromTop: placement.isTop
+        ))
     }
 
     // MARK: - Helpers

@@ -208,7 +208,7 @@ final class CustomMeetingReminderController {
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
 
-        let panel = NSPanel(
+        let panel = MovableAlertPanel(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 200),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
             backing: .buffered,
@@ -362,6 +362,7 @@ final class CustomMeetingReminderController {
     }
 
     private func positionPanel(_ panel: NSPanel, contentSize: NSSize, animated: Bool) {
+        if (panel as? MovableAlertPanel)?.restoreDraggedPosition() == true { return }
         guard let screen = NotificationScreenPolicy.current.resolve() else { return }
         let vf = screen.visibleFrame
         let margin: CGFloat = 16

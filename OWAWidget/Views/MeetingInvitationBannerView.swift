@@ -254,6 +254,7 @@ struct MeetingInvitationBannerView: View {
                 Text(PresentationPrivacy(enabled: presenting).title(title, placeholder: "OWA Widget"))
                     .font(.app(.headline, weight: .semibold))
                     .lineLimit(1)
+                    .overlay { PanelDragHandle() }
                 Spacer(minLength: 8)
                 Button(action: onClose) {
                     Image(systemName: "xmark")

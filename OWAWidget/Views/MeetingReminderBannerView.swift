@@ -19,6 +19,7 @@ struct MeetingReminderBannerView: View {
                     .multilineTextAlignment(.leading)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay { PanelDragHandle() }
 
             }
             .padding(.horizontal, 12)

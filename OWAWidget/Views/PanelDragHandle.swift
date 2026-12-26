@@ -1,6 +1,21 @@
 import AppKit
 import SwiftUI
 
+/// The override belongs to one presentation, not the next reminder or the user's
+/// chosen default corner. AppKit also moves windows itself, so only a real drag sets it.
+final class MovableAlertPanel: NSPanel {
+    var manualTopLeft: CGPoint?
+
+    @discardableResult
+    func restoreDraggedPosition() -> Bool {
+        guard let manualTopLeft else { return false }
+        let origin = AlertPlacement.origin(topLeft: manualTopLeft, size: frame.size,
+                                           screens: NSScreen.screens.map(\.visibleFrame))
+        setFrameOrigin(origin)
+        return true
+    }
+}
+
 /// Overlay the title only, never interactive controls. Use global mouse coordinates
 /// because the local coordinate space moves under the pointer during a drag.
 struct PanelDragHandle: NSViewRepresentable {
@@ -26,6 +41,7 @@ struct PanelDragHandle: NSViewRepresentable {
             let point = NSEvent.mouseLocation
             let top = CGPoint(x: point.x - offset.x, y: point.y - offset.y)
             window.setFrameTopLeftPoint(top)
+            (window as? MovableAlertPanel)?.manualTopLeft = top
             moved = true
         }
 
@@ -38,6 +54,7 @@ struct PanelDragHandle: NSViewRepresentable {
                 size: window.frame.size, screens: NSScreen.screens.map(\.visibleFrame)
             )
             window.setFrameOrigin(origin)
+            (window as? MovableAlertPanel)?.manualTopLeft = CGPoint(x: window.frame.minX, y: window.frame.maxY)
             #if DEBUG
             DebugTextLog.append("Panel moved by user", to: "desktop.log")
             #endif
