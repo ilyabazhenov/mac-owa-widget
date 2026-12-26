@@ -465,7 +465,7 @@ struct MailDigestView: View {
             get: { confirming == pending },
             set: { if !$0, confirming == pending { confirming = nil } }
         ), arrowEdge: .bottom) {
-            confirmation(event, action, style: style)
+            confirmation(event, action, style: style).presentationShield()
         }
     }
 

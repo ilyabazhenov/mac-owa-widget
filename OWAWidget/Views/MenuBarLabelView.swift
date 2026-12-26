@@ -1,5 +1,6 @@
 import Combine
 import KeyboardShortcuts
+import UserNotifications
 import SwiftUI
 
 struct MenuBarLabelView: View {
@@ -7,6 +8,7 @@ struct MenuBarLabelView: View {
     @EnvironmentObject private var mail: MailService
     @EnvironmentObject private var localization: LocalizationService
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(PresentationPrivacy.key) private var presenting = false
     @StateObject private var floatingCalendar = FloatingCalendarPanel()
     @AppStorage(FloatingCalendarPanel.enabledKey) private var floatingEnabled = false
     @StateObject private var desktop = DesktopAgendaPanel()
@@ -54,6 +56,10 @@ struct MenuBarLabelView: View {
         .opacity(pulseOpacity)
         // Built when the menu opens, not on every redraw of the label.
         .background(MenuBarRightClickHandler(makeMenu: buildContextMenu))
+        .onChange(of: presenting) { enabled in
+            if enabled { protectPresentation() }
+            updateDesktop()
+        }
         .onChange(of: desktopEnabled) { _ in updateDesktopPanel() }
         .onChange(of: desktopMask) { _ in updateDesktopPanel() }
         .onChange(of: floatingEnabled) { _ in updateFloatingCalendar() }
@@ -84,6 +90,7 @@ struct MenuBarLabelView: View {
             openWindow(id: "mail")
         }
         .onAppear {
+            if presenting { protectPresentation() }
             updateDesktop()
             logAppearance()
             PopoverPrewarmer.scheduleAfterLaunch()
@@ -113,22 +120,40 @@ struct MenuBarLabelView: View {
         openWindow(id: "mail")
     }
 
+    private func protectPresentation() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.removeAllPendingNotificationRequests()
+        MailQuickLook.shared.dismissForPresentation()
+        for window in NSApp.windows where window.delegate is MCPAttachmentPreviewWindow {
+            window.close()
+        }
+        #if DEBUG
+        DebugTextLog.append("Presentation mode enabled", to: "desktop.log")
+        #endif
+    }
+
     private func updateDesktop() {
         updateFloatingCalendar()
         updateDesktopPanel()
     }
 
     private func updateDesktopPanel() {
-        desktop.update(enabled: desktopEnabled, sections: .restored(desktopMask),
+        desktop.update(enabled: desktopEnabled && !presenting, sections: .restored(desktopMask),
                        calendar: service, mail: mail, localization: localization)
     }
 
     private func updateFloatingCalendar() {
-        floatingCalendar.update(enabled: floatingEnabled, calendar: service, localization: localization)
+        floatingCalendar.update(enabled: floatingEnabled && !presenting, calendar: service, localization: localization)
     }
 
     private func buildContextMenu() -> NSMenu {
         let menu = NSMenu()
+        let privacy = ClosureMenuItem(title: localization.tr("privacy.mode")) {
+            presenting.toggle()
+        }
+        privacy.state = presenting ? .on : .off
+        menu.addItem(privacy)
         let desktopItem = ClosureMenuItem(title: localization.tr("desktop.show")) {
             desktopEnabled.toggle()
         }
@@ -200,6 +225,9 @@ struct MenuBarLabelView: View {
     /// The label as it should look at `now`. The smart-mode presentation is computed once and
     /// icon, label, pulse and tooltip all derive from it.
     private func presentation(at now: Date) -> Presentation {
+        if presenting {
+            return Presentation(icon: "eye.slash.fill", label: nil, pulse: false, help: localization.tr("privacy.mode"))
+        }
         let smart = smart(at: now)
         let pendingInvitations = service.menuBarInvitationCount
         let unreadMail = mail.menuBarUnreadCount

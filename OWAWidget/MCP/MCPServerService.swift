@@ -699,6 +699,7 @@ final class MCPServerService: ObservableObject {
     }
 
     private static func notifyNewClient(_ identity: MCPClientIdentity) {
+        guard PresentationPrivacy.current().permitsNotifications else { return }
         let localization = LocalizationService()
         let content = UNMutableNotificationContent()
         content.title = localization.tr("mcp.clients.notification.title")

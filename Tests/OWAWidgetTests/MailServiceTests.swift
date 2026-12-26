@@ -279,6 +279,25 @@ final class MailServiceTests: XCTestCase {
         return MailService(backend: backend, defaults: defaults)
     }
 
+    func testHiddenReaderCannotSelectNavigateOrDelete() async {
+        let service = makeService()
+        let row = MailFixtures.conversation("A")
+        await provider.setConversations([row])
+        let model = MailWindowModel(service: service, defaults: defaults)
+        await model.reloadList()
+        let before = await provider.calls
+        defaults.set(true, forKey: PresentationPrivacy.key)
+        model.selectAllVisible()
+        model.moveFocus(by: 1)
+        await model.delete([row])
+        XCTAssertTrue(model.selectedIDs.isEmpty)
+        XCTAssertNil(model.selectedConversationID)
+        let after = await provider.calls
+        XCTAssertEqual(before, after)
+        defaults.set(false, forKey: PresentationPrivacy.key)
+        XCTAssertTrue(service.allowsReaderActions)
+    }
+
     func testDisabledMailMakesNoRequests() async throws {
         let service = makeService(enabled: false)
         await service.checkInbox()

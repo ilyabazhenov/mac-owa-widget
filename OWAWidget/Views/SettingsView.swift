@@ -67,7 +67,7 @@ struct SettingsView: View {
             }
         }
         .sheet(item: $vm.editingAccount) { _ in
-            accountSheet
+            accountSheet.presentationShield()
         }
     }
 

@@ -18,6 +18,7 @@ struct PopoverView: View {
     @Environment(\.openWindow) private var openWindow
     private var popoverSize: PopoverSize { service.popoverSize }
     let contentHorizontalPadding: CGFloat = 12
+    @AppStorage(PresentationPrivacy.key) private var presenting = false
     @AppStorage(PopoverInboxPanelStore.key) private var inboxPanelShown = false
     /// The panel found room beside the popover; until it says otherwise, assume it did.
     @State private var inboxPanelPlaced = true
@@ -138,7 +139,7 @@ struct PopoverView: View {
         }
         .background {
             PopoverInboxPanelAttachment(
-                isEnabled: showsInboxPanel && !service.accounts.isEmpty,
+                isEnabled: !presenting && showsInboxPanel && !service.accounts.isEmpty,
                 width: CGFloat(popoverSize.width),
                 content: inboxPanelContent,
                 onShow: {

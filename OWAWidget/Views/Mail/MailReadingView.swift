@@ -744,6 +744,8 @@ struct MailKeyboardMonitor: NSViewRepresentable {
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let window = self.window, event.window === window else { return event }
+                // NSEvent monitors run outside SwiftUI's disabled environment.
+                guard PresentationPrivacy.current().permitsInteraction else { return event }
                 if window.firstResponder is NSText { return event }
                 return self.handle?(event) == true ? nil : event
             }
@@ -763,6 +765,7 @@ struct MailWindowView: View {
     @AppStorage(MailColumnWidths.sidebar.key) private var sidebarWidth: Double = 0
     @AppStorage(MailColumnWidths.list.key) private var listWidth: Double = 0
     @AppStorage(MailColumnWidths.agenda.key) private var agendaWidth: Double = 0
+    @AppStorage(PresentationPrivacy.key) private var presenting = false
     @AppStorage("mailShowsAgenda") private var showsAgenda = true
     /// The calendar column needs the calendar; tests and previews may build the window without one.
     var hasCalendar = true
@@ -818,16 +821,19 @@ struct MailWindowView: View {
                     .background(Color(nsColor: .windowBackgroundColor))
                 }
                 .background(MailKeyboardMonitor(handle: handleKey))
-                .searchable(text: $model.searchFilters.text, placement: .toolbar, prompt: localization.tr("mail.search.placeholder"))
-                .onSubmit(of: .search) { Task { await model.submitSearch() } }
+                .searchable(text: searchText, placement: .toolbar, prompt: localization.tr("mail.search.placeholder"))
+                .onSubmit(of: .search) {
+                    guard PresentationPrivacy.current().permitsInteraction else { return }
+                    Task { await model.submitSearch() }
+                }
                 .onChange(of: model.searchFilters.text) { text in
                     if text.isEmpty, model.isSearching {
                         model.clearSearch()
                         Task { await model.reloadList() }
                     }
                 }
-                .navigationTitle(windowTitle)
-                .navigationSubtitle(MailPresentation.windowSubtitle(
+                .navigationTitle(presenting ? localization.tr("privacy.hidden") : windowTitle)
+                .navigationSubtitle(presenting ? "" : MailPresentation.windowSubtitle(
                     unread: model.isSearching || model.selectedFolderInfo?.distinguished == .sentitems ? nil : model.selectedFolderInfo?.unreadCount,
                     lastChecked: service.lastChecked,
                     unreadOnly: model.mode == .unread && !model.isSearching,
@@ -890,6 +896,7 @@ struct MailWindowView: View {
                     consumeOpenRequest()
                 }
                 .onChange(of: service.openRequest) { _ in consumeOpenRequest() }
+                .onChange(of: presenting) { if $0 { model.cancelPendingRead() } }
                 .onChange(of: service.lastChecked) { _ in Task { await model.syncFolderCounts() } }
             }
         }
@@ -904,6 +911,15 @@ struct MailWindowView: View {
             MailAttachmentFiles.clearPreviews()
             MailReaderWebKit.release()
         }
+    }
+
+    // Search lives in the native window toolbar, outside the content overlay.
+    private var searchText: Binding<String> {
+        Binding(get: { PresentationPrivacy(enabled: presenting).visibleText(model.searchFilters.text) },
+                set: { text in
+                    guard !presenting, PresentationPrivacy.current().permitsInteraction else { return }
+                    model.searchFilters.text = text
+                })
     }
 
     private var windowTitle: String {

@@ -109,6 +109,7 @@ final class MCPAttachmentPreviewWindow: NSObject, NSWindowDelegate {
 
     func show(_ attachment: MCPOutgoingAttachment, above parent: NSWindow?) {
         close()
+        guard !PresentationPrivacy.current().enabled else { return }
         guard let url = try? MailAttachmentFiles.writeCopy(
             attachment.file.data, name: attachment.file.name, under: MailAttachmentFiles.assistantPreviewDirectory
         ) else { return }

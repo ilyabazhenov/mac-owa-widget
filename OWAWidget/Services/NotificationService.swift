@@ -43,7 +43,11 @@ actor NotificationService {
     private let center: any UserNotificationCentering
     private let log = Logger(subsystem: "com.owawidget", category: "NotificationService")
 
-    init(center: any UserNotificationCentering = UNUserNotificationCenter.current()) {
+    private let privacy: @Sendable () -> PresentationPrivacy
+
+    init(center: any UserNotificationCentering = UNUserNotificationCenter.current(),
+         privacy: @escaping @Sendable () -> PresentationPrivacy = { .current() }) {
+        self.privacy = privacy
         self.center = center
     }
 
@@ -83,6 +87,7 @@ actor NotificationService {
         localization: NotificationLocalization = .english
     ) async {
         await removeAllPendingMeetingNotifications()
+        guard privacy().permitsNotifications else { return }
         let now = Date()
         let clusters = MeetingReminderClusterBuilder.clusters(from: events, now: now)
 
@@ -122,7 +127,12 @@ actor NotificationService {
             )
 
             do {
+                guard privacy().permitsNotifications else { return }
                 try await center.add(request)
+                if !privacy().permitsNotifications {
+                    center.removePendingNotificationRequests(withIdentifiers: [request.identifier])
+                    return
+                }
             } catch {
                 log.error("Failed to schedule notification for '\(cluster.anchorEvent.title)': \(error)")
             }

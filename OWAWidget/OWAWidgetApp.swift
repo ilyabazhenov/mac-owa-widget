@@ -46,6 +46,7 @@ struct OWAWidgetApp: App {
     var body: some Scene {
         MenuBarExtra {
             PopoverView(mail: mailService)
+                .presentationShield()
                 .environmentObject(calendarService)
                 .environmentObject(mailService)
                 .environmentObject(localizationService)
@@ -85,6 +86,7 @@ struct OWAWidgetApp: App {
 
         Window(localizationService.tr("mail.window.title"), id: "mail") {
             MailWindowView(service: mailService)
+                .presentationShield()
                 .environmentObject(localizationService)
                 .environmentObject(calendarService)
                 .environmentObject(appearanceService)
@@ -106,6 +108,7 @@ struct OWAWidgetApp: App {
 
         Window(localizationService.tr("mail.compose.window.title"), id: "mail-compose") {
             MailComposeWindowContent(service: mailService)
+                .presentationShield()
                 .environmentObject(localizationService)
                 .environmentObject(appearanceService)
                 .environment(\.locale, localizationService.locale)
@@ -125,6 +128,7 @@ struct OWAWidgetApp: App {
 
         Window(localizationService.tr("window.create.meeting.title"), id: "create-meeting") {
             CreateMeetingWindowContent(calendarService: calendarService)
+                .presentationShield()
                 .environmentObject(localizationService)
                 .environmentObject(appearanceService)
                 .environment(\.locale, localizationService.locale)
@@ -145,6 +149,7 @@ struct OWAWidgetApp: App {
 
         Window(localizationService.tr("window.settings.title"), id: "settings") {
             SettingsView(calendarService: calendarService)
+                .presentationShield()
                 .environmentObject(localizationService)
                 .environmentObject(mailService)
                 .environmentObject(updateCheckService)
@@ -436,7 +441,7 @@ final class AppNotificationDelegate: NSObject, UNUserNotificationCenterDelegate,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .sound])
+        completionHandler(PresentationPrivacy.current().permitsNotifications ? [.banner, .sound] : [])
     }
 
     static func decodeEventIDs(from userInfo: [AnyHashable: Any]) -> [String]? {

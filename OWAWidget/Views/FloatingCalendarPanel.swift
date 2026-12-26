@@ -36,7 +36,8 @@ final class FloatingCalendarPanel: ObservableObject {
         panel.hasShadow = true
         panel.contentView = FirstMouseHostingView(rootView: FloatingCalendarView()
             .environmentObject(calendar)
-            .environmentObject(localization))
+            .environmentObject(localization)
+            .presentationShield())
         panel.setFrameAutosaveName("OWAWidgetFloatingCalendar")
         window = panel
         panel.orderFrontRegardless()

@@ -28,7 +28,7 @@ struct RichTextToolbar: View {
                 .disabled(controller.state.list.isEmpty || controller.state.list.count >= RichText.maxListDepth)
             separator
             button(symbol: "link", help: tooltip("richtext.link", "⌘K"), isOn: controller.state.link != nil) { controller.beginLink() }
-                .popover(isPresented: $controller.isEditingLink, arrowEdge: .bottom) { linkEditor }
+                .popover(isPresented: $controller.isEditingLink, arrowEdge: .bottom) { linkEditor.presentationShield() }
         }
         .onChange(of: controller.isEditingLink) { editing in
             if editing { linkAddress = controller.suggestedLink }

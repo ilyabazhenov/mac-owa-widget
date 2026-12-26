@@ -1057,6 +1057,9 @@
 "desktop.incomplete" = "Calendar data incomplete";
 "desktop.busy" = "Busy until %@";
 
+"privacy.mode" = "Screen sharing mode";
+"privacy.hidden" = "Hidden while presenting";
+
 "floating.show" = "Keep compact calendar on top";
 
 "desktop.section" = "Desktop widget";

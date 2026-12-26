@@ -73,6 +73,19 @@ final class NotificationServiceAggregationTests: XCTestCase {
         XCTAssertFalse(serialized.contains("secret.example.com"), "join URL попал в системную базу уведомлений")
     }
 
+    func testPresentationModeClearsPendingAndSchedulesNoDetails() async {
+        let center = MockNotificationCenter()
+        let event = makeEvent(id: "private", start: Date() + 600, joinURL: nil)
+        let normal = NotificationService(center: center, privacy: { .init(enabled: false) })
+        await normal.scheduleNotifications(for: [event], leadMinutes: 5)
+        XCTAssertEqual(center.addedRequestsSnapshot().count, 1)
+        let privateMode = NotificationService(center: center, privacy: { .init(enabled: true) })
+        await privateMode.scheduleNotifications(for: [event], leadMinutes: 5)
+        let pending = await center.pendingRequestsSnapshot()
+        XCTAssertTrue(pending.isEmpty)
+        XCTAssertEqual(center.addedRequestsSnapshot().count, 1)
+    }
+
     private func makeEvent(id: String, start: Date, joinURL: URL?) -> CalendarEvent {
         CalendarEvent(
             id: id,

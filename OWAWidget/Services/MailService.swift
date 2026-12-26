@@ -594,7 +594,7 @@ final class MailService: ObservableObject {
         unreadPageWasFull = full
         let ids = Set(conversations.map(\.id))
         defer { seenUnreadIDs = (seenUnreadIDs ?? []).union(ids).intersection(ids) }
-        guard let seen = seenUnreadIDs, settings.notifyMode != .off else { return }
+        guard PresentationPrivacy.current(in: defaults).permitsNotifications, let seen = seenUnreadIDs, settings.notifyMode != .off else { return }
         let vip = settings.notifyMode == .important ? (backend?.mailVIPNames ?? []) : []
         let fresh = conversations.filter { conversation in
             guard !seen.contains(conversation.id) else { return false }
@@ -1564,6 +1564,8 @@ final class MailService: ObservableObject {
     func openWindow(notice: MailListNotice) {
         openRequest = MailOpenRequest(conversationID: "", notice: notice)
     }
+
+    var allowsReaderActions: Bool { PresentationPrivacy.current(in: defaults).permitsInteraction }
 
     func compose(_ request: MailComposeRequest) {
         composeRequest = request
