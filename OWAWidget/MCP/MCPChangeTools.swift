@@ -20,6 +20,7 @@ final class MCPChangeTools {
         case notAllowed
     }
 
+    private var listeners: [String: MCPListener] = [:]
     private let calendarService: CalendarService
     private let calendarTools: MCPCalendarTools
     private let mailTools: MCPMailTools?
@@ -111,5 +112,129 @@ final class MCPChangeTools {
         case .off: "off"
         case .notAllowed: "not_allowed"
         }
+    }
+}
+
+extension MCPChangeTools {
+    nonisolated static func handles(_ name: String, _ args: [String: JSONValue]) -> Bool {
+        ["subscribe", "wait_for_changes", "unsubscribe"].contains(name) ||
+            (name == toolName && args["subscription_id"] != nil)
+    }
+
+    func invalidate(owner: String? = nil, mailOnly: Bool = false) {
+        for (id, listener) in listeners where (owner == nil || listener.owner == owner) && (!mailOnly || listener.filter.needsMail) {
+            removeListener(id)
+        }
+    }
+
+    private func removeListener(_ id: String) {
+        listeners.removeValue(forKey: id)?.expiryTask?.cancel()
+        feed.cancelWait(id)
+    }
+
+    private func renew(_ id: String, _ listener: MCPListener) {
+        listener.expiryTask?.cancel()
+        listener.expires = clock().addingTimeInterval(MCPInboxWatcher.activeSpan)
+        listener.expiryTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(MCPInboxWatcher.activeSpan)) } catch { return }
+            self?.removeListener(id)
+        }
+    }
+
+    /// The caller holds its cursor. Retrying a lost response never consumes another reader's events.
+    func subscription(_ name: String, _ args: [String: JSONValue], owner: String,
+                      access: () -> MailAccess?) async -> MCPToolResult {
+        do {
+            for (id, sub) in listeners where sub.expires <= clock() { removeListener(id) }
+            let expires = clock().addingTimeInterval(MCPInboxWatcher.activeSpan)
+            func check(_ filter: MCPChangeFilter) throws {
+                try Task.checkCancellation()
+                guard isEnabled(), let current = access() else { throw MCPToolError(.clientNotApproved, "Access ended") }
+                if filter.needsMail {
+                    guard current == .allowed else { throw MCPToolError(.mailNotAllowed, "Reading mail is not allowed for this client") }
+                    guard mailTools != nil, let watcher, watcher.touch() != .unavailable else {
+                        throw MCPToolError(.notReady, "Mailbox unavailable")
+                    }
+                }
+            }
+            if name == "subscribe" {
+                let filter = try MCPChangeFilter(args)
+                try check(filter)
+                guard listeners.count < 64 else { throw MCPToolError(.busy, "Too many subscriptions") }
+                let id = UUID().uuidString
+                let listener = MCPListener(owner: owner, filter: filter, expires: expires)
+                listeners[id] = listener
+                renew(id, listener)
+                let current = feed.page(since: nil, limit: 1, includeMail: filter.needsMail)
+                return .success(["subscription_id": .string(id), "cursor": .string(current.cursor),
+                                 "idle_seconds": 600, "mail_state": .string(filter.needsMail ? watcher?.touch().rawValue ?? "unavailable" : "unused")])
+            }
+            guard let id = args["subscription_id"]?.stringValue, let listener = listeners[id], listener.owner == owner else {
+                throw MCPToolError("Unknown or expired subscription. Subscribe again.")
+            }
+            if name == "unsubscribe" {
+                removeListener(id)
+                return .success(["unsubscribed": true])
+            }
+            guard !listener.reading else { throw MCPToolError(.busy, "A read is already running") }
+            guard var cursor = args["since_cursor"]?.stringValue, !cursor.isEmpty else { throw MCPToolError("Pass the last cursor as since_cursor") }
+            let seconds = name == "wait_for_changes" ? (args["timeout_seconds"]?.intValue ?? (args["timeout_seconds"] == nil ? 25 : -1)) : 0
+            let limit = args["limit"]?.intValue ?? (args["limit"] == nil ? 25 : 0)
+            guard (1...500).contains(limit), name == "get_changes" || (1...40).contains(seconds) else {
+                throw MCPToolError("Use limit 1...500 and timeout_seconds 1...40")
+            }
+            renew(id, listener)
+            listener.reading = true
+            defer { listener.reading = false }
+            let filter = listener.filter
+            let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+            func verify() throws {
+                guard listeners[id] === listener else { throw MCPToolError(.cancelled, "Subscription ended") }
+                try check(filter)
+            }
+            while true {
+                try verify()
+                let revision = feed.lastSeq
+                let page = feed.page(since: cursor, limit: min(limit, filter.needsAddresses || filter.responseOnly ? 5 : 50), includeMail: filter.needsMail)
+                let coder = MCPDateCoder(timeZone: timeZoneProvider())
+                var matches: [JSONValue] = []
+                var unavailable: [JSONValue] = []
+                for entry in page.entries {
+                    switch entry.change {
+                    case .calendar(let change):
+                        let json = calendarTools.changeJSON(entry, change, now: clock(), coder: coder)
+                        if filter.matchesCalendar(change, json: json) { matches.append(json) }
+                    case .mail(let change):
+                        guard let mailTools, filter.matchesMail(change, thread: mailTools.handle(change.conversation.id)) else { continue }
+                        if filter.needsAddresses || (filter.responseOnly && Set(change.conversation.itemClasses).count > 1) {
+                            try verify()
+                            do {
+                                let matched = try await mailTools.matchesSubscription(change, filter: filter)
+                                try verify()
+                                guard matched else { continue }
+                            } catch MailError.notFound {
+                                unavailable.append(.int(Int64(entry.seq)))
+                                continue
+                            }
+                        }
+                        matches.append(mailTools.changeJSON(entry, change, coder: coder))
+                    }
+                }
+                cursor = page.cursor
+                if page.reset != nil || !unavailable.isEmpty || page.hasMore || !matches.isEmpty || ContinuousClock.now >= deadline {
+                    try verify()
+                    var output: [String: JSONValue] = ["changes": .array(matches), "cursor": .string(cursor),
+                        "reset": .bool(page.reset != nil), "has_more": .bool(page.hasMore)]
+                    if !unavailable.isEmpty { output["unavailable_sequences"] = .array(unavailable) }
+                    if let reset = page.reset { output["reset_reason"] = .string(reset.rawValue) }
+                    if filter.needsMail { output["mail_state"] = .string(watcher?.touch().rawValue ?? "unavailable") }
+                    return .success(output)
+                }
+                try verify()
+                await feed.wait(id, after: revision, until: deadline)
+            }
+        } catch let error as MCPToolError { return .failure(error) }
+        catch is CancellationError { return .failure(.cancelled, "Wait cancelled") }
+        catch { return .failure(MCPToolError.code(for: error), "Could not check the message. Retry with the same cursor.") }
     }
 }

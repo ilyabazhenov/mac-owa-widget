@@ -1110,6 +1110,23 @@ final class MCPMailTools {
         )
     }
 
+    /// The folder page has display names only. Check the actual inbox message for address filters.
+    func matchesSubscription(_ change: MCPMailChange, filter: MCPChangeFilter) async throws -> Bool {
+        let account = try mailAccount(["account_id": .string(change.accountID.uuidString)])
+        let own = filter.recipient == nil ? nil : await ownAddress(account)
+        if filter.recipient != nil && own == nil { throw ToolError(.notReady, "Mailbox address unavailable") }
+        let row = change.conversation
+        let thread = try await request(account, context: "mcp.mail.subscription") {
+            try await $0.mailThread(conversationID: row.id, ignoringFolders: [])
+        }
+        let ids = Set(row.itemRefs.map(\.id))
+        guard let message = thread.messages.first(where: { message in
+            !message.isDraft && (ids.isEmpty ? message.received != nil && message.received == row.lastDelivery : ids.contains(message.id))
+        }) else { throw MailError.notFound }
+        if filter.responseOnly && message.kind != .meetingResponse { return false }
+        return filter.matchesAddress(message.from, to: message.to, cc: message.cc, own: own)
+    }
+
     private func getThread(_ arguments: [String: JSONValue], _ coder: MCPDateCoder) async throws -> MCPToolResult {
         let account = try mailAccount(arguments)
         let compact: Bool

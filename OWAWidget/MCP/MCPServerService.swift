@@ -218,6 +218,8 @@ final class MCPServerService: ObservableObject {
             respondMeetings: canRespondMeetings
         )
         let old = settingsSnapshot.current
+        if !isEnabled { toolbox?.changeTools?.invalidate() }
+        else if !canReadMail { toolbox?.changeTools?.invalidate(mailOnly: true) }
         settingsSnapshot.update(settings)
         _ = MCPSettingsStore.shared.save(settings)
         // A client learns of the change without reconnecting: the change resource rings for a
@@ -613,6 +615,18 @@ final class MCPServerService: ObservableObject {
         return MCPClientAccessPolicy.verdict(for: access, askNewClients: askNewClients) == .allow
     }
 
+    func listen(_ tools: MCPChangeTools, clientID: UUID, name: String, arguments: [String: JSONValue]) async -> MCPToolResult {
+        guard let identity = clients.first(where: { $0.id == clientID })?.identity, identity.isResolved else {
+            return .failure(.clientNotApproved, "A recognized client is required")
+        }
+        return await tools.subscription(name, arguments, owner: identity.key) {
+            guard self.isEnabled, self.clients.contains(where: { $0.id == clientID && $0.identity?.key == identity.key }) else { return nil }
+            let access = self.knownClients.first { $0.key == identity.key }?.access
+            guard case .allow = MCPClientAccessPolicy.verdict(for: access, askNewClients: self.askNewClients) else { return nil }
+            return self.changesMailAccess(clientID)
+        }
+    }
+
     /// Whether `get_changes` may give this client mail. Never asks: a question popping up from a
     /// background refresh would be a surprise; the mail tools ask.
     func changesMailAccess(_ clientID: UUID) -> MCPChangeTools.MailAccess {
@@ -624,6 +638,7 @@ final class MCPServerService: ObservableObject {
 
     func setMailAccess(_ access: MCPClientAccess?, forKey key: String) {
         MCPDebugLog.log("set mail access \(access?.rawValue ?? "none"): \(key)")
+        if access != .allowed { toolbox?.changeTools?.invalidate(owner: key, mailOnly: true) }
         updateKnownClients(MCPKnownClientList.setMailAccess(access, forKey: key, in: knownClients))
         mailUnansweredUntil[key] = nil
         if let access, access != .pending {
@@ -639,6 +654,7 @@ final class MCPServerService: ObservableObject {
     /// Allow or deny from the client list; answers an open question about that client too.
     func setAccess(_ access: MCPClientAccess, forKey key: String) {
         MCPDebugLog.log("set access \(access.rawValue): \(key)")
+        if access != .allowed { toolbox?.changeTools?.invalidate(owner: key) }
         updateKnownClients(MCPKnownClientList.setAccess(access, forKey: key, in: knownClients))
         unansweredUntil[key] = nil
         if access != .pending {
@@ -686,6 +702,7 @@ final class MCPServerService: ObservableObject {
 
     /// Removes a client from the list; its next connection notifies again.
     func forgetKnownClient(_ key: String) {
+        toolbox?.changeTools?.invalidate(owner: key)
         MCPDebugLog.log("forget client: \(key)")
         updateKnownClients(knownClients.filter { $0.key != key })
         mailUnansweredUntil[key] = nil
@@ -749,6 +766,11 @@ struct MCPGatedToolbox: MCPToolProviding {
         if await base.mailTools?.readsMail(tool: name, arguments: arguments) == true, let refusal = await MCPServerService.shared.authorizeMail(clientID, tool: name) {
             await base.recordCall(name, client, true)
             return .failure(refusal)
+        }
+        if MCPChangeTools.handles(name, arguments), let tools = base.changeTools {
+            let result = await MCPServerService.shared.listen(tools, clientID: clientID, name: name, arguments: arguments)
+            await base.recordCall(name, client, result.isError)
+            return result
         }
         if name == MCPChangeTools.toolName {
             let access = await MCPServerService.shared.changesMailAccess(clientID)

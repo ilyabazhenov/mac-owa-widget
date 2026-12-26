@@ -84,7 +84,34 @@ final class MCPChangeFeed {
     let epoch: String
     private let clock: () -> Date
     private let capacity: Int
-    private(set) var lastSeq = 0
+    private(set) var lastSeq = 0 {
+        didSet {
+            for waiter in waiters.values { waiter.finish() }
+            waiters.removeAll()
+        }
+    }
+
+    private var waiters: [String: AsyncStream<Void>.Continuation] = [:]
+
+    func cancelWait(_ id: String) {
+        waiters.removeValue(forKey: id)?.finish()
+    }
+
+    /// Main-actor registration and revision check avoid losing a change while resolving a sender.
+    func wait(_ id: String, after revision: Int, until deadline: ContinuousClock.Instant) async {
+        guard lastSeq == revision, !Task.isCancelled else { return }
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        waiters[id] = continuation
+        let timeout = Task {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            continuation.finish()
+        }
+        defer {
+            timeout.cancel()
+            cancelWait(id)
+        }
+        for await _ in stream {}
+    }
     private var entries: [MCPChangeEntry] = []
     /// The newest seq no longer in `entries`.
     private var droppedThrough = 0
