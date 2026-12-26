@@ -19,6 +19,7 @@ Free and open source. The first launch needs one Terminal command — see [Insta
 
 ## At a glance
 
+- **Desktop widget** — right-click the menu bar icon to show today’s next two meetings, availability and unread Inbox count when mail is enabled. Once today’s meetings end, the panel shows the first later meeting with its date and time. Click a meeting for details. The panel runs while OWA Widget is open. Choose at least one of the three sections in Settings → Menu bar and popover.
 - **Next meeting** — a Join button shows up half an hour before the start and stays while the meeting runs.
 - **Overlaps side by side** — parallel meetings never stack; the current half hour is highlighted and the past fades out.
 - **All-day, out of the way** — on-call shifts, vacations and trips live in their own strip above the timeline.

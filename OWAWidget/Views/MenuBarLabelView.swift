@@ -1,3 +1,4 @@
+import Combine
 import KeyboardShortcuts
 import SwiftUI
 
@@ -6,6 +7,9 @@ struct MenuBarLabelView: View {
     @EnvironmentObject private var mail: MailService
     @EnvironmentObject private var localization: LocalizationService
     @Environment(\.openWindow) private var openWindow
+    @StateObject private var desktop = DesktopAgendaPanel()
+    @AppStorage(DesktopAgendaPanel.enabledKey) private var desktopEnabled = false
+    @AppStorage(DesktopSections.key) private var desktopMask = DesktopSections.all.rawValue
     @State private var pulseOpacity: Double = 1.0
     /// What the label showed when the clock last looked. The clock ticks every second, but every
     /// formatter here counts whole minutes: redrawing the status item each second re-rendered the
@@ -48,6 +52,8 @@ struct MenuBarLabelView: View {
         .opacity(pulseOpacity)
         // Built when the menu opens, not on every redraw of the label.
         .background(MenuBarRightClickHandler(makeMenu: buildContextMenu))
+        .onChange(of: desktopEnabled) { _ in updateDesktopPanel() }
+        .onChange(of: desktopMask) { _ in updateDesktopPanel() }
         .onReceive(ticker) { date in
             let current = presentation(at: date)
             if current != shown { shown = current }
@@ -75,6 +81,7 @@ struct MenuBarLabelView: View {
             openWindow(id: "mail")
         }
         .onAppear {
+            updateDesktop()
             logAppearance()
             PopoverPrewarmer.scheduleAfterLaunch()
             KeyboardShortcuts.onKeyUp(for: .createMeeting) {
@@ -103,8 +110,23 @@ struct MenuBarLabelView: View {
         openWindow(id: "mail")
     }
 
+    private func updateDesktop() {
+        updateDesktopPanel()
+    }
+
+    private func updateDesktopPanel() {
+        desktop.update(enabled: desktopEnabled, sections: .restored(desktopMask),
+                       calendar: service, mail: mail, localization: localization)
+    }
+
     private func buildContextMenu() -> NSMenu {
         let menu = NSMenu()
+        let desktopItem = ClosureMenuItem(title: localization.tr("desktop.show")) {
+            desktopEnabled.toggle()
+        }
+        desktopItem.state = desktopEnabled ? .on : .off
+        menu.addItem(desktopItem)
+        menu.addItem(.separator())
 
         if service.supportsMeetingCreation {
             menu.addItem(ClosureMenuItem(title: localization.tr("menu.new.meeting")) {

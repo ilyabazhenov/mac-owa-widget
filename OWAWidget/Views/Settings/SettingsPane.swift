@@ -84,6 +84,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
                 "preferences.menubar.display.smart", "preferences.menubar.counters.hint",
                 "preferences.popover.section", "preferences.popover.size",
                 "preferences.timeline.dimPastMeetings",
+                "desktop.section", "desktop.show", "desktop.meetings", "desktop.availability", "desktop.mail",
             ]
         case .reminders:
             [

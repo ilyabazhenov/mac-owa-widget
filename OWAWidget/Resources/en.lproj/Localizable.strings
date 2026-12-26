@@ -885,7 +885,7 @@
 "settings.search.empty" = "No matching settings";
 "settings.search.keywords.general" = "startup login launch language theme dark light appearance time zone shortcuts hotkey keyboard updates sparkle version";
 "settings.search.keywords.accounts" = "account exchange owa google icloud calendar password server certificate login sync interval";
-"settings.search.keywords.menuBar" = "menu bar countdown status smart icon popover window size timeline past dim counter badge";
+"settings.search.keywords.menuBar" = "menu bar countdown status smart icon popover window size timeline past dim counter badge desktop widget sections";
 "settings.search.keywords.reminders" = "reminders notifications alerts banner sound screen position before meeting";
 "settings.search.keywords.invitations" = "invitations notifications rescheduled cancelled panel rsvp counter badge envelope organizer comment series notify";
 "settings.search.keywords.mail" = "mail email inbox notifications counter badge unread newsletters conversations swipe read check";
@@ -1051,3 +1051,14 @@
 "mail.error.sendUncertain" = "The connection broke while sending: the email may have gone out. Check Sent Items before sending again.";
 "mail.error.recipientsUnverified" = "Not sent: Exchange did not list every recipient. Check them in OWA.";
 "mail.error.removedAttachmentNotFound" = "Not sent: a file you removed was not found on the server and would have gone out. Restore it, or forward the email from OWA.";
+
+"desktop.show" = "Show desktop widget";
+"desktop.clear" = "No more meetings today";
+"desktop.incomplete" = "Calendar data incomplete";
+"desktop.busy" = "Busy until %@";
+
+"desktop.section" = "Desktop widget";
+"desktop.meetings" = "Upcoming meetings";
+"desktop.availability" = "Free and busy time";
+"desktop.mail" = "Unread inbox count";
+"desktop.mail.unavailable" = "Mail count unavailable";
