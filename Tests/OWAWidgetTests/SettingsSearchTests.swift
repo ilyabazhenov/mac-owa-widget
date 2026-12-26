@@ -78,7 +78,7 @@ final class SettingsSearchTests: XCTestCase {
     /// search for them would not mean "take me to that setting".
     private static func isValueText(_ key: String) -> Bool {
         let valueParts = [
-            ".status.", ".before", ".group.top", ".group.bottom", ".preview", ".minutes",
+            "timeline.focus.", ".status.", ".before", ".group.top", ".group.bottom", ".preview", ".minutes",
             "mcp.clients.", "mcp.connect.", "mcp.approve.", "mcp.journal.", "about.version",
             "settings.accounts.empty", "settings.accounts.remove", "settings.account.",
         ]

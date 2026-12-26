@@ -525,7 +525,8 @@ struct PopoverView: View {
                 showsDayLabel: false,
                 // The wrap-up banner above already says today is free.
                 emptyMessage: selectedDayOffset == 0 && nextMeetingAfterToday != nil ? nil : emptyDayMessage,
-                isLoading: emptyDayNote == .loading
+                isLoading: emptyDayNote == .loading,
+                isSyncing: service.syncStatus.isSyncing
             )
         }
     }

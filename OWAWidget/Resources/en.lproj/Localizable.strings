@@ -885,7 +885,7 @@
 "settings.search.empty" = "No matching settings";
 "settings.search.keywords.general" = "startup login launch language theme dark light appearance time zone shortcuts hotkey keyboard updates sparkle version";
 "settings.search.keywords.accounts" = "account exchange owa google icloud calendar password server certificate login sync interval";
-"settings.search.keywords.menuBar" = "menu bar countdown status smart icon popover window size timeline past dim counter badge desktop widget sections";
+"settings.search.keywords.menuBar" = "menu bar countdown status smart icon popover window size timeline past dim counter badge desktop widget sections focus scroll opening calendar current hour half hour next meeting offset";
 "settings.search.keywords.reminders" = "reminders notifications alerts banner sound screen position before meeting";
 "settings.search.keywords.invitations" = "invitations notifications rescheduled cancelled panel rsvp counter badge envelope organizer comment series notify";
 "settings.search.keywords.mail" = "mail email inbox notifications counter badge unread newsletters conversations swipe read check";
@@ -1057,8 +1057,16 @@
 "desktop.incomplete" = "Calendar data incomplete";
 "desktop.busy" = "Busy until %@";
 
+"floating.show" = "Keep compact calendar on top";
+
 "desktop.section" = "Desktop widget";
 "desktop.meetings" = "Upcoming meetings";
 "desktop.availability" = "Free and busy time";
 "desktop.mail" = "Unread inbox count";
 "desktop.mail.unavailable" = "Mail count unavailable";
+
+"timeline.focus" = "Focus when opening calendar";
+"timeline.focus.currentHour" = "Current hour";
+"timeline.focus.currentHalfHour" = "Current half hour";
+"timeline.focus.nextMeeting" = "Next meeting";
+"timeline.focus.twoHoursEarlier" = "Two hours earlier";

@@ -7,6 +7,8 @@ struct MenuBarLabelView: View {
     @EnvironmentObject private var mail: MailService
     @EnvironmentObject private var localization: LocalizationService
     @Environment(\.openWindow) private var openWindow
+    @StateObject private var floatingCalendar = FloatingCalendarPanel()
+    @AppStorage(FloatingCalendarPanel.enabledKey) private var floatingEnabled = false
     @StateObject private var desktop = DesktopAgendaPanel()
     @AppStorage(DesktopAgendaPanel.enabledKey) private var desktopEnabled = false
     @AppStorage(DesktopSections.key) private var desktopMask = DesktopSections.all.rawValue
@@ -54,6 +56,7 @@ struct MenuBarLabelView: View {
         .background(MenuBarRightClickHandler(makeMenu: buildContextMenu))
         .onChange(of: desktopEnabled) { _ in updateDesktopPanel() }
         .onChange(of: desktopMask) { _ in updateDesktopPanel() }
+        .onChange(of: floatingEnabled) { _ in updateFloatingCalendar() }
         .onReceive(ticker) { date in
             let current = presentation(at: date)
             if current != shown { shown = current }
@@ -111,12 +114,17 @@ struct MenuBarLabelView: View {
     }
 
     private func updateDesktop() {
+        updateFloatingCalendar()
         updateDesktopPanel()
     }
 
     private func updateDesktopPanel() {
         desktop.update(enabled: desktopEnabled, sections: .restored(desktopMask),
                        calendar: service, mail: mail, localization: localization)
+    }
+
+    private func updateFloatingCalendar() {
+        floatingCalendar.update(enabled: floatingEnabled, calendar: service, localization: localization)
     }
 
     private func buildContextMenu() -> NSMenu {
@@ -126,6 +134,11 @@ struct MenuBarLabelView: View {
         }
         desktopItem.state = desktopEnabled ? .on : .off
         menu.addItem(desktopItem)
+        let floatingItem = ClosureMenuItem(title: localization.tr("floating.show")) {
+            floatingEnabled.toggle()
+        }
+        floatingItem.state = floatingEnabled ? .on : .off
+        menu.addItem(floatingItem)
         menu.addItem(.separator())
 
         if service.supportsMeetingCreation {

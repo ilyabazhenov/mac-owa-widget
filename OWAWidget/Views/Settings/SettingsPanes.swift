@@ -176,6 +176,7 @@ struct SyncSettingsSection: View {
 // MARK: - Menu bar and popover
 
 struct MenuBarSettingsPane: View {
+    @AppStorage(TimelineFocus.key) private var focusMode = TimelineFocus.defaultMode
     @AppStorage(DesktopAgendaPanel.enabledKey) private var desktopEnabled = false
     @AppStorage(DesktopSections.key) private var sectionMask = DesktopSections.all.rawValue
     private var sections: DesktopSections { .restored(sectionMask) }
@@ -208,6 +209,12 @@ struct MenuBarSettingsPane: View {
                 Picker(localization.tr("preferences.popover.size"), selection: $vm.popoverSizePreset) {
                     ForEach(PopoverSize.Preset.allCases) { preset in
                         Text(localization.tr(preset.localizationKey)).tag(preset)
+                    }
+                }
+                .pickerStyle(.menu)
+                Picker(localization.tr("timeline.focus"), selection: $focusMode) {
+                    ForEach(TimelineFocus.allCases, id: \.self) { mode in
+                        Text(localization.tr(mode.localizationKey)).tag(mode)
                     }
                 }
                 .pickerStyle(.menu)
