@@ -9,6 +9,8 @@ struct MenuBarLabelView: View {
     @EnvironmentObject private var localization: LocalizationService
     @Environment(\.openWindow) private var openWindow
     @AppStorage(PresentationPrivacy.key) private var presenting = false
+    @EnvironmentObject private var colleagues: ColleaguePresenceService
+    @StateObject private var palette = CommandPalette()
     @StateObject private var floatingCalendar = FloatingCalendarPanel()
     @AppStorage(FloatingCalendarPanel.enabledKey) private var floatingEnabled = false
     @StateObject private var desktop = DesktopAgendaPanel()
@@ -97,6 +99,9 @@ struct MenuBarLabelView: View {
             KeyboardShortcuts.onKeyUp(for: .createMeeting) {
                 NotificationCenter.default.post(name: .openCreateMeetingShortcut, object: nil)
             }
+            KeyboardShortcuts.onKeyUp(for: .commandPalette) {
+                NotificationCenter.default.post(name: .toggleCommandPalette, object: nil)
+            }
             KeyboardShortcuts.onKeyUp(for: .openMail) {
                 NotificationCenter.default.post(name: .openMailShortcut, object: nil)
             }
@@ -107,6 +112,15 @@ struct MenuBarLabelView: View {
             guard service.supportsMeetingCreation else { return }
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "create-meeting")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openBlankMessage)) { _ in
+            guard mail.isAvailable, !presenting else { return }
+            mail.prepareBlankMessage()
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "mail-compose")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .toggleCommandPalette)) { _ in
+            togglePalette()
         }
         .onReceive(NotificationCenter.default.publisher(for: .openMailShortcut)) { _ in
             // Registered regardless too: with mail off the key just does nothing.
@@ -120,7 +134,12 @@ struct MenuBarLabelView: View {
         openWindow(id: "mail")
     }
 
+    private func togglePalette() {
+        palette.toggle(calendar: service, mail: mail, people: colleagues, localization: localization)
+    }
+
     private func protectPresentation() {
+        palette.close()
         let center = UNUserNotificationCenter.current()
         center.removeAllDeliveredNotifications()
         center.removeAllPendingNotificationRequests()
@@ -149,6 +168,10 @@ struct MenuBarLabelView: View {
 
     private func buildContextMenu() -> NSMenu {
         let menu = NSMenu()
+        if !presenting {
+            let item = ClosureMenuItem(title: localization.tr("palette.title") + "…") { togglePalette() }
+            menu.addItem(item)
+        }
         let privacy = ClosureMenuItem(title: localization.tr("privacy.mode")) {
             presenting.toggle()
         }
@@ -181,7 +204,7 @@ struct MenuBarLabelView: View {
                 openMailWindow()
             })
             menu.addItem(ClosureMenuItem(title: localization.tr("mail.compose.title.new")) {
-                mail.compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: ""))
+                mail.prepareBlankMessage()
                 NSApp.activate(ignoringOtherApps: true)
                 openWindow(id: "mail-compose")
             })

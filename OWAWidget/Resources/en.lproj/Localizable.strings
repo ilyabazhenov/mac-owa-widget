@@ -883,7 +883,7 @@
 "settings.group.languageTheme" = "Language and theme";
 "settings.search.prompt" = "Search";
 "settings.search.empty" = "No matching settings";
-"settings.search.keywords.general" = "startup login launch language theme dark light appearance time zone shortcuts hotkey keyboard updates sparkle version";
+"settings.search.keywords.general" = "startup login launch language theme dark light appearance time zone shortcuts hotkey keyboard updates sparkle version quick search commands";
 "settings.search.keywords.accounts" = "account exchange owa google icloud calendar password server certificate login sync interval";
 "settings.search.keywords.menuBar" = "menu bar countdown status smart icon popover window size timeline past dim counter badge desktop widget sections focus scroll opening calendar current hour half hour next meeting offset";
 "settings.search.keywords.reminders" = "reminders notifications alerts banner sound screen position before meeting";
@@ -1059,6 +1059,12 @@
 
 "privacy.mode" = "Screen sharing mode";
 "privacy.hidden" = "Hidden while presenting";
+
+"palette.title" = "Command palette";
+"palette.placeholder" = "Meetings, actions, mail or @name";
+"palette.hint" = "↑ ↓ Select    ↩ Open or copy email    Esc Close";
+"palette.searchMail" = "Search entire mailbox";
+"palette.failed" = "Directory unavailable";
 
 "floating.show" = "Keep compact calendar on top";
 

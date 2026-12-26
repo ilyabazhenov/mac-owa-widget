@@ -298,6 +298,19 @@ final class MailServiceTests: XCTestCase {
         XCTAssertTrue(service.allowsReaderActions)
     }
 
+    func testPalettePreservesSourceFolderForBothRowKinds() {
+        let service = makeService()
+        let folder = MailFolderRef.distinguished(.deleteditems)
+        var row = MailFixtures.conversation("thread")
+        XCTAssertEqual(PaletteRow.mail(row, folder: folder).action, .conversation("thread", folder: folder))
+        service.open(conversationID: row.id, folder: folder)
+        XCTAssertEqual(service.openRequest?.folder, folder)
+        row.isSingleMessage = true
+        XCTAssertEqual(PaletteRow.mail(row, folder: folder).action, .message("thread", folder: folder))
+        service.open(messageID: row.id, folder: folder)
+        XCTAssertEqual(service.openRequest?.folder, folder)
+    }
+
     func testDisabledMailMakesNoRequests() async throws {
         let service = makeService(enabled: false)
         await service.checkInbox()
@@ -346,6 +359,27 @@ final class MailServiceTests: XCTestCase {
         await service.checkInbox()
         XCTAssertEqual(backend.reported, ["mail.checkInbox"])
         guard case .failed = service.checkState else { return XCTFail("expected failure") }
+    }
+
+    func testPaletteIncludesOpenSentFolderButNeverAnotherMailboxOrClosedWindow() async {
+        let service = makeService()
+        let model = MailWindowModel(service: service, defaults: defaults)
+        service.windowDidAppear(model)
+        await provider.setConversations([MailFixtures.conversation("unique", unread: 0)])
+        await model.start(folder: .distinguished(.sentitems))
+        let rows = PaletteSearch("unique").results(commands: [], events: [], people: [], mail: service.paletteMailRows,
+                                                   searchMailboxTitle: nil, presenting: false)
+        XCTAssertEqual(rows.map(\.action), [.conversation("unique", folder: .distinguished(.sentitems))])
+        defaults.set(true, forKey: PresentationPrivacy.key)
+        XCTAssertTrue(service.paletteMailRows.isEmpty)
+        defaults.set(false, forKey: PresentationPrivacy.key)
+        var changed = provider.account
+        changed.serverURL = "https://other.example.org"
+        backend.accounts = [changed]
+        XCTAssertTrue(service.paletteMailRows.isEmpty)
+        backend.accounts = [provider.account]
+        service.windowDidDisappear(model)
+        XCTAssertTrue(service.paletteMailRows.isEmpty)
     }
 
     /// The mail window saves an attachment of any size: the size Exchange reports is no

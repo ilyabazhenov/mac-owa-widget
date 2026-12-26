@@ -66,6 +66,7 @@ struct OWAWidgetApp: App {
                 }
         } label: {
             MenuBarLabelView()
+                .environmentObject(colleaguePresenceService)
                 .environmentObject(calendarService)
                 .environmentObject(mailService)
                 .environmentObject(localizationService)

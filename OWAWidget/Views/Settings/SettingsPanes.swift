@@ -100,6 +100,9 @@ struct GeneralSettingsPane: View {
                 LabeledContent(localization.tr("preferences.shortcuts.openMail")) {
                     Text(Self.shortcutText(.openMail)).monospaced()
                 }
+                LabeledContent(localization.tr("palette.title")) {
+                    Text(Self.shortcutText(.commandPalette)).monospaced()
+                }
                 Text(localization.tr("preferences.shortcuts.always.hint"))
                     .font(.app(.footnote))
                     .foregroundStyle(.secondary)

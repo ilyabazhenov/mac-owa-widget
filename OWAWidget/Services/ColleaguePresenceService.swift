@@ -225,6 +225,19 @@ final class ColleaguePresenceService: ObservableObject {
 
     func searchPeople(query: String) async throws -> [ResolvedAttendee] {
         guard let calendarService, let account = availabilityAccount else { return [] }
-        return try await calendarService.findPeople(query: query, accountID: account.id)
+        guard !calendarService.syncStatus.blocksSync else { throw CalendarService.AddressBookUnavailableError() }
+        let generation = calendarService.providerGeneration
+        do {
+            let result = try await calendarService.findPeople(query: query, accountID: account.id)
+            guard generation == calendarService.providerGeneration, availabilityAccount?.id == account.id else {
+                throw CancellationError()
+            }
+            return result
+        } catch {
+            if generation == calendarService.providerGeneration, !Task.isCancelled, !(error is CancellationError) {
+                calendarService.reportExternalRequestFailure(error, context: "colleagues.search")
+            }
+            throw error
+        }
     }
 }

@@ -131,7 +131,20 @@ struct MailOpenRequest: Equatable {
     var messageID: String? = nil
     /// Shown in the window instead of opening anything: a link it could not follow.
     var notice: MailListNotice? = nil
+    /// An explicit mailbox search from the palette, using the mail window's own search session.
+    var searchText: String? = nil
     let token = UUID()
+}
+
+/// A settings row keeps its UUID when its Exchange login or server changes.
+struct MailboxIdentity: Hashable, Sendable {
+    let id: UUID
+    private let binding: String
+
+    @MainActor init(_ account: CalendarAccount) {
+        id = account.id
+        binding = CalendarService.credentialBinding(of: account) ?? "\(account.serverURL)|\(account.email)"
+    }
 }
 
 /// What the compose window starts from.
@@ -331,6 +344,7 @@ final class MailService: ObservableObject {
     private var isChecking = false
     private var isResolvingOwnAddress = false
     private var lastCountsRefresh: Date?
+    private(set) weak var mailWindow: MailWindowModel?
     private(set) var isWindowOpen = false
     private(set) var isPanelReaderOpen = false
     /// The inbox's id, learned from the unread check or the folder list.
@@ -459,6 +473,8 @@ final class MailService: ObservableObject {
         if let id = settings.accountID, let chosen = accounts.first(where: { $0.id == id }) { return chosen }
         return accounts.first
     }
+
+    var mailbox: MailboxIdentity? { account.map(MailboxIdentity.init) }
 
     var isAvailable: Bool { settings.enabled && account != nil }
 
@@ -1556,8 +1572,8 @@ final class MailService: ObservableObject {
     }
 
     /// Opens the conversation of one message, with that message unfolded and scrolled to.
-    func open(messageID: String) {
-        openRequest = MailOpenRequest(conversationID: "", messageID: messageID)
+    func open(messageID: String, folder: MailFolderRef? = nil) {
+        openRequest = MailOpenRequest(conversationID: "", folder: folder, messageID: messageID)
     }
 
     /// Opens the window with a notice instead of a conversation: a link it could not follow.
@@ -1567,17 +1583,33 @@ final class MailService: ObservableObject {
 
     var allowsReaderActions: Bool { PresentationPrivacy.current(in: defaults).permitsInteraction }
 
+    /// The single compose scene owns its draft in a StateObject keyed by request ID.
+    /// Bringing it forward must preserve that ID, including during an in-flight send.
+    func prepareBlankMessage() {
+        guard composeRequest == nil else { return }
+        compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: ""))
+    }
+
     func compose(_ request: MailComposeRequest) {
         composeRequest = request
     }
 
-    func windowDidAppear() {
+    /// An old window can disappear after its successor has opened.
+    func composeDidClose(requestID: UUID) {
+        guard composeRequest?.id == requestID else { return }
+        composeRequest = nil
+    }
+
+    func windowDidAppear(_ model: MailWindowModel) {
+        mailWindow = model
         isWindowOpen = true
         cacheClearTask?.cancel()
         cacheClearTask = nil
     }
 
-    func windowDidDisappear() {
+    func windowDidDisappear(_ model: MailWindowModel) {
+        guard mailWindow === model else { return }
+        mailWindow = nil
         isWindowOpen = false
         endSearch()
         scheduleCacheClear()

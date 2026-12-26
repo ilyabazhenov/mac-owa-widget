@@ -672,7 +672,7 @@ struct PopoverView: View {
     }
 
     private func openMailCompose() {
-        mail.compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: ""))
+        mail.prepareBlankMessage()
         showComposeWindow()
     }
 

@@ -399,7 +399,7 @@ final class MailComposeModel: ObservableObject {
     }
 }
 
-/// Hosts the compose view for the current request; a new request replaces the old one.
+/// Retains the current draft until its editor closes.
 struct MailComposeWindowContent: View {
     @ObservedObject var service: MailService
     @EnvironmentObject private var localization: LocalizationService
@@ -408,6 +408,7 @@ struct MailComposeWindowContent: View {
         Group {
             if let request = service.composeRequest {
                 MailComposeView(request: request, service: service)
+                    .onDisappear { service.composeDidClose(requestID: request.id) }
                     .id(request.id)
                     // The compose window can open without the mail window (an assistant's draft):
                     // it needs the user's address for the external-recipient check itself.

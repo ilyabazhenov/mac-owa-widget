@@ -14,6 +14,12 @@ final class CalendarServicePartialSyncTests: XCTestCase {
         private let events: [CalendarEvent]
         private let error: Error?
         private(set) var fetchCallCount = 0
+        private(set) var searches = 0
+        func findPeople(query: String) async throws -> [ResolvedAttendee] {
+            searches += 1
+            if let error { throw error }
+            return []
+        }
 
         init(account: CalendarAccount, events: [CalendarEvent] = [], error: Error? = nil) {
             self.account = account
@@ -77,6 +83,26 @@ final class CalendarServicePartialSyncTests: XCTestCase {
             loadPersistedAccounts: false,
             startBackgroundTasks: false
         )
+    }
+
+    func testDirectoryStopsAfterLoginTrustOrAuthenticationFailure() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SecureStore(directory: directory, keyProvider: InMemorySecureStoreKeyProvider())
+        for failure in [OWAError.authenticationFailed("rejected"),
+                        .untrustedCertificate(.init(host: "a.test", port: 443, fingerprint: "test", details: nil)),
+                        .loginHostApprovalRequired(.init(configuredHost: "a.test", loginHost: "b.test", redirectChain: []))] {
+            let provider = StubProvider(account: account("Exchange", type: .owa), error: failure)
+            let service = makeService(providers: [provider])
+            service.replaceAccountsForTests([provider.account])
+            let people = ColleaguePresenceService(store: WatchedColleaguesStore.makeStore(secureStore: store))
+            people.attach(service)
+            _ = try? await people.searchPeople(query: "al")
+            XCTAssertTrue(service.syncStatus.blocksSync)
+            _ = try? await people.searchPeople(query: "alex")
+            let count = await provider.searches
+            XCTAssertEqual(count, 1)
+        }
     }
 
     // MARK: - Retention

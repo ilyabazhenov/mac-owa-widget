@@ -853,7 +853,7 @@ struct MailWindowView: View {
                         MailUnreadFilterToggle(model: model)
                         MailListOptionsMenu(model: model, service: service)
                         Button {
-                            service.compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: ""))
+                            service.prepareBlankMessage()
                             openWindow(id: "mail-compose")
                         } label: {
                             Label(localization.tr("mail.action.new"), systemImage: "square.and.pencil")
@@ -902,12 +902,12 @@ struct MailWindowView: View {
         }
         .frame(minWidth: MailColumnWidths.windowMin, minHeight: 560)
         .onAppear {
-            service.windowDidAppear()
+            service.windowDidAppear(model)
             MailContentBlocker.prepare()
             MailReaderWebKit.prewarm()
         }
         .onDisappear {
-            service.windowDidDisappear()
+            service.windowDidDisappear(model)
             MailAttachmentFiles.clearPreviews()
             MailReaderWebKit.release()
         }
@@ -984,6 +984,11 @@ struct MailWindowView: View {
     private func consumeOpenRequest() {
         guard let request = service.openRequest else { return }
         service.openRequest = nil
+        if let text = request.searchText {
+            model.searchFilters = MailSearchFilters(text: text)
+            Task { await model.submitSearch() }
+            return
+        }
         if let notice = request.notice {
             model.showLinkNotice(notice)
             return

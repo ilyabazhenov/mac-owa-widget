@@ -509,12 +509,14 @@ final class MailWindowModel: ObservableObject {
     /// changes it has accepted so far and its latest change key.
     private var messageConfirmed: [String: MailMessage] = [:]
 
+    let mailbox: MailboxIdentity?
     let service: MailService
     private var markReadTask: Task<Void, Never>?
     private var listGeneration = 0
 
     init(service: MailService, defaults: UserDefaults = .standard) {
         self.service = service
+        mailbox = service.mailbox
         self.defaults = defaults
         expandedFolderIDs = Set(defaults.stringArray(forKey: Self.expandedFoldersKey) ?? [])
         settingsObserver = service.$settings
@@ -537,6 +539,15 @@ final class MailWindowModel: ObservableObject {
         staleList = nil
         activeSearch?.asMessages = !byConversation
         Task { await reloadList() }
+    }
+
+    /// During a folder transition the old rows can still be visible under a new selection.
+    var paletteRows: [PaletteRow] {
+        guard listShowsFolderPage || isSearching else { return [] }
+        return conversations.map { row in
+            let folder = isSearching ? row.parentFolderID.map(MailFolderRef.id) ?? selectedFolder : selectedFolder
+            return PaletteRow.mail(row, folder: folder)
+        }
     }
 
     var isSearching: Bool { activeSearch != nil }

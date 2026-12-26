@@ -69,7 +69,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
                 "preferences.timezone.section", "preferences.timezone.picker", "preferences.timezone.hint",
                 "preferences.shortcuts.section", "preferences.shortcuts.joinMeeting",
                 "preferences.shortcuts.createMeeting", "preferences.shortcuts.openMail",
-                "preferences.shortcuts.always.hint",
+                "palette.title", "preferences.shortcuts.always.hint",
                 "preferences.updates.section", "preferences.updates.toggle", "preferences.updates.hint",
                 "preferences.updates.checkNow",
             ]
