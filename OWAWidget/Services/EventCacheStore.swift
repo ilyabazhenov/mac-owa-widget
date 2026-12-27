@@ -2,11 +2,29 @@ import Foundation
 
 protocol EventCacheStoring {
     func load() -> EventCacheSnapshot?
-    func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date)
+    func save(_ snapshot: EventCacheSnapshot)
     func clear()
 }
 
+extension EventCacheStoring {
+    func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {
+        save(EventCacheSnapshot(version: EventCacheSnapshot.currentVersion, savedAt: Date(),
+                                rangeStart: rangeStart, rangeEnd: rangeEnd, events: events))
+    }
+
+    // Local edits preserve the time of the last successful sync.
+    func removeEvents(for accountID: UUID) {
+        guard let snapshot = load() else { return }
+        let kept = snapshot.events.filter { $0.accountID != accountID }
+        if kept.count != snapshot.events.count {
+            save(EventCacheSnapshot(version: snapshot.version, savedAt: snapshot.savedAt,
+                                    rangeStart: snapshot.rangeStart, rangeEnd: snapshot.rangeEnd, events: kept))
+        }
+    }
+}
+
 struct EventCacheSnapshot: Codable, Sendable, Equatable {
+    static let currentVersion = 1
     let version: Int
     let savedAt: Date
     let rangeStart: Date
@@ -22,7 +40,6 @@ struct EventCacheSnapshot: Codable, Sendable, Equatable {
 /// `.treatAsEmpty`: an unreadable container costs a cold start with no cache and nothing more,
 /// because the next sync rebuilds it from the server.
 struct EventCacheStore: EventCacheStoring {
-    private static let currentVersion = 1
     static let storageName = "events"
     static let legacyDefaultsKey = "cachedCalendarEventsV1"
 
@@ -53,20 +70,11 @@ struct EventCacheStore: EventCacheStoring {
 
     func load() -> EventCacheSnapshot? {
         guard let snapshot = backing.load() else { return nil }
-        guard snapshot.version == Self.currentVersion else { return nil }
+        guard snapshot.version == EventCacheSnapshot.currentVersion else { return nil }
         return snapshot
     }
 
-    func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {
-        let snapshot = EventCacheSnapshot(
-            version: Self.currentVersion,
-            savedAt: Date(),
-            rangeStart: rangeStart,
-            rangeEnd: rangeEnd,
-            events: events
-        )
-        backing.save(snapshot)
-    }
+    func save(_ snapshot: EventCacheSnapshot) { backing.save(snapshot) }
 
     func clear() {
         backing.clear()

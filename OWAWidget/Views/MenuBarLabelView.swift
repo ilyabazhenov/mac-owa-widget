@@ -113,6 +113,11 @@ struct MenuBarLabelView: View {
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "create-meeting")
         }
+        .onReceive(mail.$composeConflict) { conflict in
+            guard conflict, !presenting else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "mail-compose")
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openBlankMessage)) { _ in
             guard mail.isAvailable, !presenting else { return }
             mail.prepareBlankMessage()

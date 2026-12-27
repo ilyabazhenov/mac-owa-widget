@@ -141,6 +141,122 @@ final class MailComposeTests: XCTestCase {
 
     // MARK: - Draft, review, send
 
+    private func addSecondMailbox() -> FakeMailProvider {
+        let other = CalendarAccount(displayName: "B", serverURL: "https://b.example.com", email: "b@example.com")
+        let second = FakeMailProvider(account: other)
+        backend.accounts.append(other)
+        backend.providers[other.id] = second
+        return second
+    }
+
+    func testSwitchWhileWaitingToSendKeepsDraftInOriginalMailbox() async throws {
+        let second = addSecondMailbox()
+        service.compose(MailComposeRequest(kind: .new, original: nil, to: ["a@example.org"],
+                                           cc: [], subject: "Private", body: "Do not move"))
+        let request = try XCTUnwrap(service.composeRequest)
+        let model = MailComposeModel(request: request, service: service)
+        model.send(countdownTick: .zero)
+        // No suspension before switching. Even a zero-duration countdown runs later.
+        service.updateSettings { $0.accountID = second.account.id }
+        for _ in 0..<100 {
+            if case .failed = model.phase { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.phase, .failed(service.otherMailboxMessage))
+        service.prepareBlankMessage()
+        XCTAssertEqual(service.composeRequest, request)
+        model.saveDraft()
+        for _ in 0..<100 where model.phase == .sending { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.phase, .failed(service.otherMailboxMessage))
+        let drafts = await second.drafts
+        XCTAssertTrue(drafts.isEmpty)
+        service.updateSettings { $0.accountID = MailFixtures.account.id }
+        model.saveDraft()
+        for _ in 0..<100 where model.phase == .sending { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.phase, .done(.new, sent: false))
+        let originalDrafts = await provider.drafts
+        XCTAssertEqual(originalDrafts.map(\.subject), ["Private"])
+    }
+
+    func testChangedLoginWithSameUUIDCannotSaveSendOrDiscardOldDraft() async throws {
+        service.compose(MailComposeRequest(kind: .new, original: nil, to: ["a@example.org"],
+                                           cc: [], subject: "Private", body: "Keep local"))
+        let request = try XCTUnwrap(service.composeRequest)
+        let old = MailComposeModel(request: request, service: service)
+        let prepared = try await service.prepareSend(old.outgoing(send: true))
+        var changed = provider.account
+        changed.email = "other@example.org"
+        let second = FakeMailProvider(account: changed)
+        backend.accounts = [changed]
+        backend.providers[changed.id] = second
+        for model in [old, MailComposeModel(request: request, service: service)] {
+            model.saveDraft()
+            for _ in 0..<100 where model.phase == .sending { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(model.phase, .failed(service.otherMailboxMessage))
+        }
+        do {
+            try await service.sendPrepared(prepared)
+            XCTFail("Must not send a draft from another login")
+        } catch { XCTAssertEqual(error as? MailError, .blocked(service.otherMailboxMessage)) }
+        await service.discardPrepared(prepared)
+        let calls = await second.calls
+        XCTAssertTrue(calls.isEmpty, "Unexpected calls in the replacement mailbox: \(calls)")
+    }
+
+    func testChangingServerDuringCountdownDoesNotEvenCreateDraftOnReplacement() async throws {
+        service.compose(MailComposeRequest(kind: .new, original: nil, to: ["a@example.org"],
+                                           cc: [], subject: "Private", body: "Old server"))
+        let model = MailComposeModel(request: try XCTUnwrap(service.composeRequest), service: service)
+        model.send(countdownTick: .zero)
+        var changed = provider.account
+        changed.serverURL = "https://other.example.org"
+        let second = FakeMailProvider(account: changed)
+        backend.accounts = [changed]
+        backend.providers[changed.id] = second
+        for _ in 0..<100 {
+            if case .failed = model.phase { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.phase, .failed(service.otherMailboxMessage))
+        let calls = await second.calls
+        XCTAssertTrue(calls.isEmpty)
+    }
+
+    func testReviewedDraftCannotSendOrDeleteSameIDInAnotherMailbox() async throws {
+        let second = addSecondMailbox()
+        let outgoing = MailOutgoing(kind: .new, reference: nil, to: ["a@example.org"], cc: [], subject: "x", body: "y")
+        let prepared = try await service.prepareSend(outgoing)
+        service.updateSettings { $0.accountID = second.account.id }
+        let other = try await service.prepareSend(outgoing)
+        XCTAssertEqual(prepared.draft, other.draft, "Fake providers deliberately reuse draft ids")
+        do {
+            try await service.sendPrepared(prepared)
+            XCTFail("The reviewed draft belongs to the first mailbox")
+        } catch {
+            XCTAssertEqual(error as? MailError, .blocked(service.otherMailboxMessage))
+        }
+        await service.discardPrepared(prepared)
+        let calls = await second.calls
+        XCTAssertFalse(calls.contains("sendDraft"))
+        XCTAssertFalse(calls.contains("deleteDraft"))
+    }
+
+    func testSwitchDuringPreparationNeverReviewsOrDiscardsInNewMailbox() async throws {
+        let second = addSecondMailbox()
+        let mail = try XCTUnwrap(service)
+        await provider.beforeReaderResult {
+            mail.updateSettings { $0.accountID = second.account.id }
+        }
+        let outgoing = MailOutgoing(kind: .new, reference: nil, to: ["a@example.org"], cc: [], subject: "x", body: "y")
+        do {
+            _ = try await mail.prepareSend(outgoing)
+            XCTFail("The original mailbox changed")
+        } catch is CancellationError {}
+        let calls = await second.calls
+        XCTAssertFalse(calls.contains("draftReview"))
+        XCTAssertFalse(calls.contains("deleteDraft"))
+    }
+
     func testSendGoesThroughAReviewedDraft() async throws {
         let outgoing = MailComposeModel(request: MailComposeDraftBuilder.request(.reply, from: original(), ownAddress: "a.morgan@example.com"), service: service).outgoing(send: true)
         let prepared = try await service.prepareSend(outgoing)

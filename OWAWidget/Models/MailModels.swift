@@ -699,6 +699,7 @@ struct MailInlineImage: Sendable, Equatable {
 /// reply-all) and may add them to the ones asked for. Sending the draft only after reading it
 /// back means what the user approves is exactly what goes out.
 struct MailPreparedSend: Sendable, Equatable {
+    let mailbox: MailboxIdentity
     let draft: MailItemRef
     let outgoing: MailOutgoing
     let to: [MailAddress]
@@ -728,10 +729,10 @@ struct MailPreparedSend: Sendable, Equatable {
     var matchesRequest: Bool { addedRecipients.isEmpty && droppedRecipients.isEmpty }
 
     /// Reads a review draft into what will be sent; refuses a list the server cut short.
-    static func make(draft message: MailMessage, outgoing: MailOutgoing) throws -> MailPreparedSend {
+    static func make(draft message: MailMessage, outgoing: MailOutgoing, mailbox: MailboxIdentity) throws -> MailPreparedSend {
         guard message.hiddenRecipientCount == 0 else { throw MailError.recipientsUnverified }
         return MailPreparedSend(
-            draft: message.ref, outgoing: outgoing,
+            mailbox: mailbox, draft: message.ref, outgoing: outgoing,
             to: message.to, cc: message.cc, bcc: message.bcc,
             attachments: message.attachments
         )

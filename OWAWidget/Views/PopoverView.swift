@@ -161,6 +161,10 @@ struct PopoverView: View {
         .animation(.easeInOut(duration: 0.18), value: selectedEvent?.id)
         .onEscapeKey(perform: handleEscape)
         .background(MailKeyboardMonitor(handle: handleReaderKey))
+        .onChange(of: service.accounts.map(\.id)) { ids in
+            if let selectedEvent, !ids.contains(selectedEvent.accountID) { closeMeetingDetail() }
+        }
+        .onChange(of: mailChrome.value.accountID) { _ in inboxReader.close(forget: true) }
         .onChange(of: showsInboxPanel) { shown in
             if !shown { inboxReader.close(forget: true) }
         }

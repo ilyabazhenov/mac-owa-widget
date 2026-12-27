@@ -246,10 +246,12 @@ final class MCPMailToolsTests: XCTestCase {
 
     private final class FakeMailConfirmer: MCPMailConfirming {
         var outcome: MCPConfirmationOutcome
+        var onConfirm: (() -> Void)?
         private(set) var proposals: [MCPMailProposal] = []
         init(_ outcome: MCPConfirmationOutcome) { self.outcome = outcome }
         func confirm(_ proposal: MCPMailProposal, timeout: TimeInterval) async -> MCPConfirmationOutcome {
             proposals.append(proposal)
+            onConfirm?()
             return outcome
         }
     }
@@ -301,7 +303,7 @@ final class MCPMailToolsTests: XCTestCase {
     private static let fixtureNow = Date(timeIntervalSince1970: 1_792_000_000 + 86_400)
 
     private func makeTools(
-        read: Bool = true, send: Bool = true, organize: Bool = true, arrange: Bool = true, attachments: Bool = true, marker: MCPMailReadMarking? = nil, draftWindow: Bool = true,
+        read: Bool = true, send: Bool = true, organize: Bool = true, arrange: Bool = true, attachments: Bool = true, marker: MCPMailReadMarking? = nil, draftWindow: Bool = true, draftAvailable: (() -> Bool)? = nil,
         accessGuard: MCPAccessGuard? = nil, readSwitch: (() -> Bool)? = nil, attachFiles: Bool = true, home: URL? = nil,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) -> MCPMailTools {
@@ -313,7 +315,7 @@ final class MCPMailToolsTests: XCTestCase {
             accessGuard: accessGuard ?? MCPAccessGuard(calendarService: service),
             confirmer: confirmer,
             handOff: { [weak self] in self?.handedOff.append($0) },
-            canHandOff: { draftWindow },
+            canHandOff: draftAvailable ?? { draftWindow },
             isEnabled: readSwitch ?? { read },
             canSend: { send },
             canOrganize: { organize },
@@ -1457,8 +1459,23 @@ final class MCPMailToolsTests: XCTestCase {
         let tools = makeTools()
         let result = try object(await tools.call(name: "prepare_mail", arguments: ["kind": "new", "to": ["g.miller@example.com"], "subject": "Plan", "body": "Draft"], client: nil))
         XCTAssertEqual(result["handed_off"], true)
+        XCTAssertEqual(handedOff.first?.mailbox, MailboxIdentity(account))
         XCTAssertEqual(handedOff.first?.subject, "Plan")
         XCTAssertEqual(handedOff.first?.body, "Draft")
+        let sent = await provider.sent
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    func testHandOffRechecksEditorAvailabilityAfterConfirmation() async {
+        var available = true
+        confirmer.outcome = .handedOff
+        confirmer.onConfirm = { available = false }
+        let tools = makeTools(draftAvailable: { available })
+        let result = await tools.call(name: "prepare_mail", arguments: ["kind": "new", "to": ["a@example.org"],
+                                      "subject": "Plan", "body": "Draft"], client: nil)
+        XCTAssertEqual(confirmer.proposals.first?.canOpenDraft, true)
+        XCTAssertRefusal(result, .notReady)
+        XCTAssertTrue(handedOff.isEmpty)
         let sent = await provider.sent
         XCTAssertTrue(sent.isEmpty)
     }

@@ -79,6 +79,18 @@ final class CustomMeetingReminderController {
     }
     #endif
 
+    func discardReminders(for accountID: UUID) {
+        cancelAll(closeActiveReminder: false)
+        guard currentDisplayedItems.contains(where: { $0.accountID == accountID }) else { return }
+        currentDisplayedItems.removeAll { $0.accountID == accountID }
+        guard let start = currentDisplayedItems.map(\.startDate).min() else {
+            cancelAll(closeActiveReminder: true)
+            return
+        }
+        currentAnchorStartDate = start
+        refreshCurrentPanel()
+    }
+
     func cancelAll(closeActiveReminder: Bool) {
         scheduleGeneration &+= 1
         for (_, item) in scheduledWork { item.cancel() }
@@ -288,7 +300,7 @@ final class CustomMeetingReminderController {
     /// Merges items from `payload` into the currently visible panel.
     /// If all items are already displayed, does nothing.
     private func updateCurrentPanel(merging payload: Payload) {
-        guard let panel = currentPanel, let hosting = currentHostingView else { return }
+        guard currentPanel != nil else { return }
 
         // 1. Merge: only add items not already displayed
         let existingIDs = Set(currentDisplayedItems.map(\.eventID))
@@ -310,6 +322,11 @@ final class CustomMeetingReminderController {
             currentAnchorStartDate = payload.meetingStartDate
         }
 
+        refreshCurrentPanel()
+    }
+
+    private func refreshCurrentPanel() {
+        guard let panel = currentPanel, let hosting = currentHostingView else { return }
         // 4. Recompute title / subtitle for the merged set
         let title = MeetingReminderText.title(items: currentDisplayedItems, localization: currentLocalization)
         let subtitle = MeetingReminderText.reminderBody(

@@ -38,7 +38,7 @@ final class CancelledMeetingDeletionTests: XCTestCase {
 
     private final class NullEventCacheStore: EventCacheStoring {
         func load() -> EventCacheSnapshot? { nil }
-        func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {}
+        func save(_ snapshot: EventCacheSnapshot) {}
         func clear() {}
     }
 

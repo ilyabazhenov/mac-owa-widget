@@ -17,6 +17,9 @@
 "settings.accounts.empty.title" = "Аккаунтов пока нет";
 "settings.accounts.empty.subtitle" = "Нажмите +, чтобы добавить аккаунт Exchange или Календарь macOS";
 "settings.accounts.remove" = "Удалить";
+"settings.account.editDraft" = "Перед сменой логина или сервера сохраните черновик и закройте окно письма.";
+"settings.accounts.remove.draft" = "В этом аккаунте открыто письмо. Чтобы удалить аккаунт, сначала сохраните черновик или закройте окно письма.";
+"settings.accounts.remove.openDraft" = "Вернуться к письму";
 "settings.accounts.remove.confirm.title" = "Удалить учётную запись?";
 "settings.accounts.remove.confirm.message" = "«%@» будет удалена, а сохранённый пароль — стёрт из Keychain. Это действие необратимо.";
 "settings.accounts.add" = "Добавить аккаунт";
@@ -665,6 +668,8 @@
 "mail.compose.quoted" = "%@, %@ — цитату добавит Exchange";
 "mail.compose.noAttachments" = "Картинки можно вставить прямо в текст (⌘V или перетащить). Файлы — кнопкой «Прикрепить» или перетащите их в окно.";
 "mail.compose.imagesTooLarge" = "Картинки занимают %@, а Exchange примет не больше %@: уберите часть из них.";
+"mail.compose.conflict" = "Письмо уже открыто. Сохраните или закройте его, затем повторите действие.";
+"mail.compose.otherMailbox" = "Вернитесь в исходный почтовый ящик, чтобы продолжить работу с черновиком.";
 "mail.compose.saveDraft" = "В черновики";
 "mail.compose.send" = "Отправить";
 "mail.compose.sendingIn" = "Отправка через %d с…";

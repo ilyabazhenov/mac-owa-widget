@@ -17,6 +17,19 @@ actor FakeMailProvider: MailProvider {
 
     init(account: CalendarAccount) { self.account = account }
 
+    private var beforeNextReaderResult: (@MainActor @Sendable () async -> Void)?
+    func beforeReaderResult(_ hook: @escaping @MainActor @Sendable () async -> Void) {
+        beforeNextReaderResult = hook
+    }
+    private func deliverPendingHook() async {
+        let hook = beforeNextReaderResult
+        beforeNextReaderResult = nil
+        await hook?()
+    }
+
+    private var beforeNextPage: (@MainActor @Sendable () async -> Void)?
+    func beforePage(_ hook: @escaping @MainActor @Sendable () async -> Void) { beforeNextPage = hook }
+
     func setUnread(_ value: Int) { unread = value }
     func setFailure(_ error: Error?) { failure = error }
     func setConversations(_ value: [MailConversationSummary]) { conversations = value }
@@ -54,6 +67,10 @@ actor FakeMailProvider: MailProvider {
         try record("conversations:\(filter.rawValue)")
         // What the mailbox held when the request came in, however late the answer.
         var page = conversations
+        if let hook = beforeNextPage {
+            beforeNextPage = nil
+            await hook()
+        }
         var next: MailListCursor?
         if let size = conversationPageSize {
             (page, next) = Self.seekPage(conversations, cursor: cursor, size: size, key: \.instanceKey)
@@ -96,6 +113,7 @@ actor FakeMailProvider: MailProvider {
     private(set) var lastIgnoredFolders: [String]?
     func mailThread(conversationID: String, ignoringFolders: [String]) async throws -> MailThread {
         try record("thread")
+        await deliverPendingHook()
         lastIgnoredFolders = ignoringFolders
         guard let thread = threads[conversationID] else { throw MailError.notFound }
         return thread
@@ -113,7 +131,11 @@ actor FakeMailProvider: MailProvider {
         return message
     }
 
-    func mailAttachment(id: String, maxBytes: Int) async throws -> Data { try record("attachment"); return Data("x".utf8) }
+    func mailAttachment(id: String, maxBytes: Int) async throws -> Data {
+        try record("attachment")
+        await deliverPendingHook()
+        return Data("x".utf8)
+    }
 
     /// Updates after this many succeed are refused: lets a later change of a run fail alone.
     var updatesBeforeFailure: Int?
@@ -141,6 +163,7 @@ actor FakeMailProvider: MailProvider {
 
     func mailMove(_ refs: [MailItemRef], to folder: MailFolderRef) async throws -> [MailItemRef] {
         try record("move")
+        await deliverPendingHook()
         moves.append((refs.map(\.id), folder))
         return moveReturnsIDs ? refs.map { MailItemRef(id: $0.id + "-moved", changeKey: nil) } : []
     }
@@ -161,6 +184,7 @@ actor FakeMailProvider: MailProvider {
         drafts.append(outgoing)
         let id = "DRAFT-\(drafts.count)"
         reviewDrafts[id] = outgoing
+        await deliverPendingHook()
         return MailItemRef(id: id, changeKey: "CK-DRAFT")
     }
 
@@ -279,6 +303,112 @@ final class MailServiceTests: XCTestCase {
         return MailService(backend: backend, defaults: defaults)
     }
 
+    func testLateInboxPageCannotReplaceNewAccountOrNotify() async {
+        let other = CalendarAccount(displayName: "B", serverURL: "https://b.example.com", email: "b@example.com")
+        let second = FakeMailProvider(account: other)
+        backend.accounts.append(other)
+        backend.providers[other.id] = second
+        let service = makeService()
+        service.notifier = { _, _ in XCTFail("No cross-account notifications") }
+        await provider.setConversations([MailFixtures.conversation("A")])
+        await second.setUnread(8)
+        await second.setConversations([MailFixtures.conversation("B")])
+        await provider.beforePage {
+            service.updateSettings { $0.accountID = other.id }
+            await service.checkInbox()
+        }
+        await service.checkInbox()
+        XCTAssertEqual(service.inboxUnreadCount, 8)
+        XCTAssertEqual(service.latestUnread.map(\.id), ["B"])
+        XCTAssertTrue(service.peopleUnread.allSatisfy { $0.id == "B" })
+    }
+
+    func testLatePanelPageCannotRestoreDisabledMailbox() async {
+        let service = makeService()
+        await provider.setConversations([MailFixtures.conversation("A")])
+        await provider.beforePage { service.updateSettings { $0.enabled = false } }
+        await service.refreshPanelList()
+        XCTAssertTrue(service.panelList.isEmpty)
+        XCTAssertFalse(service.isLoadingPanelList)
+        XCTAssertNil(service.panelListLoaded)
+        XCTAssertNil(service.inboxUnreadCount)
+    }
+
+    func testStaleThreadCannotPopulateNewMailboxCache() async {
+        let service = makeService()
+        await provider.setThread(MailThread(id: "A", messages: [], totalMessageCount: 0))
+        await provider.beforeReaderResult { service.updateSettings { $0.enabled = false } }
+        do {
+            _ = try await service.thread("A")
+            XCTFail("Stale thread was delivered")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertEqual(service.cachedThreadCount, 0)
+    }
+
+    func testLateDeleteCannotReinsertRowOrOfferUndoInAnotherMailbox() async {
+        let service = makeService()
+        let row = MailFixtures.conversation("A")
+        await provider.setConversations([row])
+        await service.refreshPanelList()
+        XCTAssertEqual(service.panelList.map(\.id), ["A"])
+        await provider.beforeReaderResult { service.updateSettings { $0.enabled = false } }
+        await service.deletePanelConversation(row)
+        XCTAssertTrue(service.panelList.isEmpty)
+        XCTAssertNil(service.panelNotice)
+        XCTAssertNil(service.inboxUnreadCount)
+    }
+
+    func testBlankCommandPreservesExistingEditorIdentityUntilClosed() throws {
+        let service = makeService()
+        var request = MailComposeRequest(kind: .reply, original: nil, to: ["a@example.org"], cc: [],
+                                         subject: "Unsent", body: "Retain this")
+        service.compose(request)
+        request.mailbox = MailboxIdentity(provider.account)
+        service.prepareBlankMessage()
+        XCTAssertEqual(service.composeRequest, request)
+        service.composeDidClose(requestID: request.id)
+        service.prepareBlankMessage()
+        XCTAssertNotEqual(try XCTUnwrap(service.composeRequest).id, request.id)
+        XCTAssertEqual(service.composeRequest?.body, "")
+    }
+
+    func testInactiveDraftProtectsOriginalAccountUntilItsOwnEditorCloses() throws {
+        let other = CalendarAccount(displayName: "B", serverURL: "https://b.example.com", email: "b@example.com")
+        backend.accounts.append(other)
+        backend.providers[other.id] = FakeMailProvider(account: other)
+        let service = makeService()
+        let owner = provider.account.id
+        service.prepareBlankMessage()
+        let request = try XCTUnwrap(service.composeRequest)
+
+        service.updateSettings { $0.accountID = other.id }
+        XCTAssertEqual(service.account?.id, other.id)
+        XCTAssertEqual(AccountRemovalStep(accountID: owner, confirmed: true, draft: service.composeRequest),
+                       .reviewDraft(request.id))
+        service.updateSettings { $0.enabled = false }
+        XCTAssertEqual(service.composeRequest, request)
+        service.composeDidClose(requestID: request.id)
+        XCTAssertNil(service.composeRequest)
+        XCTAssertEqual(AccountRemovalStep(accountID: owner, confirmed: false, draft: service.composeRequest), .confirm)
+    }
+
+    func testLateCloseCannotReleaseNewEditorsAccount() throws {
+        let service = makeService()
+        service.prepareBlankMessage()
+        let first = try XCTUnwrap(service.composeRequest)
+        let owner = CalendarAccount(displayName: "B", serverURL: "https://b.example.org", email: "b@example.org")
+        service.composeDidClose(requestID: first.id)
+        service.compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [],
+                                           subject: "Hand-off", body: "Keep this", mailbox: MailboxIdentity(owner)))
+        let replacement = try XCTUnwrap(service.composeRequest)
+        service.composeDidClose(requestID: first.id)
+        XCTAssertEqual(service.composeRequest, replacement)
+        XCTAssertEqual(AccountRemovalStep(accountID: owner.id, confirmed: true, draft: service.composeRequest),
+                       .reviewDraft(replacement.id))
+    }
+
     func testHiddenReaderCannotSelectNavigateOrDelete() async {
         let service = makeService()
         let row = MailFixtures.conversation("A")
@@ -361,6 +491,64 @@ final class MailServiceTests: XCTestCase {
         guard case .failed = service.checkState else { return XCTFail("expected failure") }
     }
 
+    func testMailboxChangeDuringDownloadNeverPublishesOrReplacesFile() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = MailAttachmentInfo(id: "A", name: "test.txt", contentType: "text/plain", size: 1,
+                                      isInline: false, contentID: nil, isItemAttachment: false)
+        for existing in [false, true] {
+            let service = makeService()
+            let file = folder.appendingPathComponent(existing ? "existing" : "new")
+            if existing { try Data("old".utf8).write(to: file) }
+            await provider.beforeReaderResult { service.updateSettings { $0.enabled = false } }
+            do {
+                try await service.saveAttachment(info, to: file)
+                XCTFail("Expected cancellation")
+            } catch is CancellationError {}
+            XCTAssertEqual(try? Data(contentsOf: file), existing ? Data("old".utf8) : nil)
+        }
+    }
+
+    func testSwitchWhileDownloadingKeepsDestinationAbsentAndRetryIsQuarantined() async throws {
+        let service = makeService()
+        let other = CalendarAccount(displayName: "B", serverURL: "https://b.example.org", email: "b@example.org")
+        backend.accounts.append(other)
+        backend.providers[other.id] = FakeMailProvider(account: other)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let info = MailAttachmentInfo(id: "A", name: "test.txt", contentType: "text/plain", size: 1,
+                                      isInline: false, contentID: nil, isItemAttachment: false)
+        await provider.beforeReaderResult { service.updateSettings { $0.accountID = other.id } }
+        do {
+            try await service.saveAttachment(info, to: file)
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        service.updateSettings { $0.accountID = MailFixtures.account.id }
+        try await service.saveAttachment(info, to: file)
+        XCTAssertNotNil(try file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
+    }
+
+    func testLateAuthenticationFailureCountsOnlyForStillInstalledProvider() async throws {
+        let service = makeService()
+        let backend = try XCTUnwrap(backend)
+        for replace in [false, true] {
+            service.updateSettings { $0.enabled = true }
+            do {
+                try await service.perform(replace ? "obsolete" : "live") { provider async throws -> Void in
+                    await MainActor.run {
+                        service.updateSettings { $0.enabled = false }
+                        if replace { backend.providers[provider.account.id] = FakeMailProvider(account: provider.account) }
+                    }
+                    throw OWAError.authenticationFailed("test")
+                }
+                XCTFail("Expected authentication failure")
+            } catch OWAError.authenticationFailed {}
+        }
+        XCTAssertEqual(backend.reported, ["live"])
+    }
+
     func testPaletteIncludesOpenSentFolderButNeverAnotherMailboxOrClosedWindow() async {
         let service = makeService()
         let model = MailWindowModel(service: service, defaults: defaults)
@@ -382,6 +570,26 @@ final class MailServiceTests: XCTestCase {
         XCTAssertTrue(service.paletteMailRows.isEmpty)
     }
 
+    func testIncomingComposeRequestsPreserveUnsentEditor() throws {
+        let service = makeService()
+        let draft = MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "Unsent", body: "Keep")
+        service.compose(draft)
+        XCTAssertFalse(service.composeConflict)
+        let link = try XCTUnwrap(MailComposeRequest.mailto(URL(string: "mailto:a@example.com?subject=Other")!))
+        service.compose(link)
+        XCTAssertTrue(service.composeConflict)
+        XCTAssertEqual(service.composeRequest?.id, draft.id)
+        for kind in [MailOutgoing.Kind.reply, .replyAll, .forward] {
+            let reply = MailComposeDraftBuilder.request(kind, from: MailFixtures.message("I", conversation: "C"), ownAddress: nil)
+            service.compose(reply)
+            XCTAssertEqual(service.composeRequest?.id, draft.id)
+        }
+        service.composeDidClose(requestID: draft.id)
+        XCTAssertFalse(service.composeConflict)
+        service.compose(link)
+        XCTAssertEqual(service.composeRequest?.id, link.id)
+    }
+
     /// The mail window saves an attachment of any size: the size Exchange reports is no
     /// reason to refuse, the file goes to disk.
     func testSaveAttachmentIgnoresTheMCPLimit() async throws {
@@ -396,6 +604,7 @@ final class MailServiceTests: XCTestCase {
         try await service.saveAttachment(huge, to: file)
 
         XCTAssertEqual(try Data(contentsOf: file), Data("x".utf8))
+        XCTAssertNotNil(try file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
         let calls = await provider.calls
         XCTAssertEqual(calls, ["attachment"])
     }

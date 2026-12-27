@@ -225,7 +225,8 @@ struct MeetingInvitationRow: Identifiable, Equatable {
     /// each attempt brings an AD lockout closer.
     var deleteBlocked = false
 
-    var id: String { alert.id }
+    // A replacement row must never inherit an older request's completion or timer.
+    let id = UUID()
 }
 
 struct MeetingInvitationBannerView: View {

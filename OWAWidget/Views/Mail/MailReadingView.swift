@@ -755,6 +755,16 @@ struct MailKeyboardMonitor: NSViewRepresentable {
     }
 }
 
+/// Reset account-local selection, search, snapshots and pending reader tasks
+/// together. The separate compose window keeps its own draft identity.
+struct MailAccountWindow: View {
+    @ObservedObject var service: MailService
+
+    var body: some View {
+        MailWindowView(service: service).id(service.mailbox)
+    }
+}
+
 /// The mail window: folders, the list and the reader side by side.
 struct MailWindowView: View {
     @ObservedObject var service: MailService
@@ -889,7 +899,7 @@ struct MailWindowView: View {
                 .task {
                     await service.resolveOwnAddress()
                 }
-                .task(id: service.account?.id) {
+                .task(id: service.mailbox) {
                     // Opened from the inbox panel: start on its folder rather than load the
                     // window's own first and switch right after.
                     await model.start(folder: service.openRequest?.folder)

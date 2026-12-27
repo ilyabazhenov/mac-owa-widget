@@ -22,6 +22,26 @@ final class SettingsViewModelTests: XCTestCase {
         super.tearDown()
     }
 
+    func testOnlyMailboxIdentityEditsAreBlockedByAnOpenDraft() {
+        let (_, vm, _) = makeSUT()
+        let account = MailFixtures.account
+        let draft = MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: "",
+                                       mailbox: MailboxIdentity(account))
+        vm.beginEditAccount(account)
+        vm.editingAccount?.displayName = "Renamed"
+        vm.editingAccount?.email = account.email.uppercased()
+        vm.editingAccount?.serverURL = "https://MAIL.example.com:443"
+        XCTAssertFalse(vm.editWouldOrphan(draft))
+        vm.editingAccount?.serverURL = "https://mail.example.com:8443"
+        XCTAssertTrue(vm.editWouldOrphan(draft))
+        vm.editingAccount?.serverURL = account.serverURL
+        vm.editingAccount?.email = "different@example.org"
+        XCTAssertTrue(vm.editWouldOrphan(draft))
+        XCTAssertFalse(vm.editWouldOrphan(nil))
+        vm.beginEditAccount(CalendarAccount(displayName: "B", serverURL: "", email: ""))
+        XCTAssertFalse(vm.editWouldOrphan(draft))
+    }
+
     func testSavePreferencesPersistsDimPastMeetingsOnTimelineToService() {
         let (service, vm, _) = makeSUT()
 
@@ -392,7 +412,7 @@ final class SettingsViewModelTests: XCTestCase {
 
 private final class TestEventCacheStore: EventCacheStoring {
     func load() -> EventCacheSnapshot? { nil }
-    func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {}
+    func save(_ snapshot: EventCacheSnapshot) {}
     func clear() {}
 }
 
@@ -405,6 +425,7 @@ private actor TestNotificationService: NotificationServicing {
 
 @MainActor
 private final class TestMeetingReminderController: CustomMeetingReminderControlling {
+    func discardReminders(for accountID: UUID) {}
     func cancelAll(closeActiveReminder: Bool) {}
     func reschedule(events: [CalendarEvent], leadMinutes: Int, localization: NotificationLocalization, sound: MeetingReminderSound) {}
 }

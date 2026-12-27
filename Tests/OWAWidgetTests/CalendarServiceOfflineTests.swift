@@ -10,6 +10,31 @@ final class CalendarServiceOfflineTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "OWA_AUTH_PROBE_INTERVAL_SECONDS")
     }
 
+    func testAccountRemovalDropsOnlyItsEventsThenClearsLastCoverage() {
+        let first = CalendarAccount(displayName: "A", serverURL: "", email: "")
+        let second = CalendarAccount(displayName: "B", serverURL: "", email: "")
+        let cache = InMemoryEventCacheStore(snapshot: nil)
+        cache.save(events: [makeEvent(id: "A", accountID: first.id), makeEvent(id: "B", accountID: second.id)],
+                   rangeStart: Date(), rangeEnd: Date() + 86400)
+        let service = CalendarService(providers: [], eventCacheStore: cache,
+                                      notificationService: SilentNotificationService(),
+                                      customMeetingReminders: SilentMeetingReminderController(),
+                                      loadPersistedAccounts: false, startBackgroundTasks: false)
+        service.replaceAccountsForTests([second])
+        service.requestEventFocus("A")
+        let savedAt = cache.snapshot?.savedAt
+        service.discardCalendarData(for: first.id)
+        XCTAssertEqual(service.events.map(\.id), ["B"])
+        XCTAssertEqual(cache.snapshot?.events.map(\.id), ["B"])
+        XCTAssertEqual(cache.snapshot?.savedAt, savedAt)
+        XCTAssertNil(service.eventFocusRequest)
+        service.replaceAccountsForTests([])
+        service.discardCalendarData(for: second.id)
+        XCTAssertTrue(service.events.isEmpty)
+        XCTAssertNil(cache.snapshot)
+        XCTAssertNil(service.eventCoverage)
+    }
+
     func testInitRestoresEventsFromCache() {
         let cachedEvent = makeEvent(id: "cached-init")
         let cache = InMemoryEventCacheStore(
@@ -32,6 +57,8 @@ final class CalendarServiceOfflineTests: XCTestCase {
         )
 
         XCTAssertEqual(service.events, [cachedEvent])
+        XCTAssertNotNil(service.eventCoverage)
+        XCTAssertFalse(service.calendarIsComplete, "A cached range may come from a partial sync")
     }
 
     func testFailedSyncFallsBackToCachedEventsWhenMemoryIsEmpty() async {
@@ -673,14 +700,8 @@ private final class InMemoryEventCacheStore: EventCacheStoring {
         snapshot
     }
 
-    func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {
-        snapshot = EventCacheSnapshot(
-            version: 1,
-            savedAt: Date(),
-            rangeStart: rangeStart,
-            rangeEnd: rangeEnd,
-            events: events
-        )
+    func save(_ snapshot: EventCacheSnapshot) {
+        self.snapshot = snapshot
     }
 
     func clear() {
@@ -697,6 +718,7 @@ private actor NoOpNotificationService: NotificationServicing {
 
 @MainActor
 private final class NoOpMeetingReminderController: CustomMeetingReminderControlling {
+    func discardReminders(for accountID: UUID) {}
     func cancelAll(closeActiveReminder: Bool) {}
     func reschedule(
         events: [CalendarEvent],
@@ -711,6 +733,7 @@ private final class RecordingMeetingReminderController: CustomMeetingReminderCon
     private(set) var cancelCalls: [Bool] = []
     private(set) var rescheduledEvents: [[CalendarEvent]] = []
 
+    func discardReminders(for accountID: UUID) {}
     func cancelAll(closeActiveReminder: Bool) {
         cancelCalls.append(closeActiveReminder)
     }

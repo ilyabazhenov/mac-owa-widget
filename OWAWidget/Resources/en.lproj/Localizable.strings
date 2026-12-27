@@ -17,6 +17,9 @@
 "settings.accounts.empty.title" = "No accounts yet";
 "settings.accounts.empty.subtitle" = "Click + to add an Exchange or macOS Calendar account";
 "settings.accounts.remove" = "Remove";
+"settings.account.editDraft" = "Save your draft and close the compose window before changing the login or server.";
+"settings.accounts.remove.draft" = "This account has an open message. Save the draft or close the compose window before removing the account.";
+"settings.accounts.remove.openDraft" = "Return to message";
 "settings.accounts.remove.confirm.title" = "Remove account?";
 "settings.accounts.remove.confirm.message" = "“%@” will be removed and its saved password deleted from the Keychain. This cannot be undone.";
 "settings.accounts.add" = "Add Account";
@@ -665,6 +668,8 @@
 "mail.compose.quoted" = "%@ wrote, %@ — Exchange adds the quote";
 "mail.compose.noAttachments" = "Paste or drag pictures right into the text. Attach files with Attach or drag them into the window.";
 "mail.compose.imagesTooLarge" = "The pictures take %@, and Exchange accepts at most %@: remove some of them.";
+"mail.compose.conflict" = "A message is already open. Save or close it, then try again.";
+"mail.compose.otherMailbox" = "Switch back to the original mailbox to continue editing this draft.";
 "mail.compose.saveDraft" = "Save Draft";
 "mail.compose.send" = "Send";
 "mail.compose.sendingIn" = "Sending in %d s…";

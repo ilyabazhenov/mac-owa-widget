@@ -16,6 +16,7 @@ protocol MeetingInvitationAlertPresenting: AnyObject {
     /// Brings the panel in line with the calendar: drops invitations answered elsewhere or gone
     /// from the calendar, and closes the panel once nothing is left.
     func reconcile(with events: [CalendarEvent])
+    func discardAlerts(for accountID: UUID)
     func dismissAll()
 }
 
@@ -54,7 +55,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
 
     private var panel: NSPanel?
     private var hostingView: InvitationFirstMouseHostingView<MeetingInvitationBannerView>?
-    private var rows: [MeetingInvitationRow] = []
+    private(set) var rows: [MeetingInvitationRow] = []
     private var localization: MeetingInvitationLocalization = .english
     /// The same clock as `CalendarService`, so "today" on the panel matches the rest of the app.
     private let clock: () -> Date
@@ -132,6 +133,12 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
         }
     }
 
+    /// Account removal takes priority over in-flight RSVP, deletion and result timers.
+    func discardAlerts(for accountID: UUID) {
+        rows.removeAll { $0.alert.accountID == accountID }
+        if rows.isEmpty { closePanel() } else { refreshPanel() }
+    }
+
     func dismissAll() {
         rows = []
         closePanel()
@@ -139,7 +146,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
 
     // MARK: - Actions
 
-    private func respond(_ row: MeetingInvitationRow, action: MeetingResponseAction) {
+    func respond(_ row: MeetingInvitationRow, action: MeetingResponseAction) {
         #if DEBUG
         let tappedIndex = rows.firstIndex(where: { $0.id == row.id })
         DiagnosticLog.event(
@@ -228,7 +235,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
         }
     }
 
-    private func scheduleRemoval(of rowID: String) {
+    private func scheduleRemoval(of rowID: UUID) {
         let lifetime = resultLifetime
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: lifetime)

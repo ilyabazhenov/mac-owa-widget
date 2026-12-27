@@ -86,7 +86,7 @@ struct OWAWidgetApp: App {
         .menuBarExtraStyle(.window)
 
         Window(localizationService.tr("mail.window.title"), id: "mail") {
-            MailWindowView(service: mailService)
+            MailAccountWindow(service: mailService)
                 .presentationShield()
                 .environmentObject(localizationService)
                 .environmentObject(calendarService)

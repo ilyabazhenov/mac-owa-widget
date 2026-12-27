@@ -87,13 +87,17 @@ enum MailOWALink {
 /// checks anything executable before it runs.
 enum MailAttachmentFiles {
     static func markQuarantined(_ url: URL) {
+        try? quarantine(url)
+    }
+
+    static func quarantine(_ url: URL) throws {
         var values = URLResourceValues()
         values.quarantineProperties = [
             kLSQuarantineAgentNameKey as String: "OWA Widget",
             kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
         ]
         var target = url
-        try? target.setResourceValues(values)
+        try target.setResourceValues(values)
     }
 
     /// A private folder for Quick Look copies, emptied when the mail window closes.
@@ -1517,7 +1521,6 @@ final class MailWindowModel: ObservableObject {
         await whilePending(.attachment(attachment.id)) {
             do {
                 try await service.saveAttachment(attachment, to: url)
-                MailAttachmentFiles.markQuarantined(url)
             } catch {
                 show(error)
             }

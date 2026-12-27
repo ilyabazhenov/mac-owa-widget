@@ -12,6 +12,28 @@ final class CustomMeetingReminderControllerTests: XCTestCase {
         super.tearDown()
     }
 
+    func testRemovingOneAccountPreservesOtherActiveRowsAndTheirTimer() async throws {
+        let controller = CustomMeetingReminderController()
+        defer { controller.cancelAll(closeActiveReminder: true) }
+        UserDefaults.standard.set(0.05, forKey: debugDelayKey)
+        let other = UUID()
+        let events = [makeDebugEvent(id: "debug-reminder-a"),
+                      makeDebugEvent(id: "debug-reminder-b", owner: other)]
+        controller.reschedule(events: events, leadMinutes: 5, localization: .english, sound: .none)
+        try await waitForVisibleBanner(on: controller)
+        let panel = try XCTUnwrap(currentPanel(on: controller))
+        let timer = try XCTUnwrap(currentDismissWorkItem(on: controller))
+        controller.discardReminders(for: other)
+        controller.discardReminders(for: UUID())
+        XCTAssertTrue(currentPanel(on: controller) === panel)
+        XCTAssertTrue(currentDismissWorkItem(on: controller) === timer)
+        let items = Mirror(reflecting: controller).descendant("currentDisplayedItems") as? [MeetingReminderItem]
+        XCTAssertEqual(items?.map(\.eventID), ["debug-reminder-a"])
+        controller.discardReminders(for: accountID)
+        XCTAssertNil(currentPanel(on: controller))
+        XCTAssertNil(currentDismissWorkItem(on: controller))
+    }
+
     func testCancelAllWithoutClosingKeepsAutoDismissForVisibleBanner() async throws {
         let controller = CustomMeetingReminderController()
         UserDefaults.standard.set(0.05, forKey: debugDelayKey)
@@ -221,7 +243,7 @@ final class CustomMeetingReminderControllerTests: XCTestCase {
         return mirror.descendant("currentPanel") as? NSPanel
     }
 
-    private func makeDebugEvent(id: String) -> CalendarEvent {
+    private func makeDebugEvent(id: String, owner: UUID? = nil) -> CalendarEvent {
         let now = Date()
         let start = now.addingTimeInterval(5 * 60)
         return CalendarEvent(
@@ -236,7 +258,7 @@ final class CustomMeetingReminderControllerTests: XCTestCase {
             isAllDay: false,
             organizer: nil,
             attendees: [],
-            accountID: accountID
+            accountID: owner ?? accountID
         )
     }
 }

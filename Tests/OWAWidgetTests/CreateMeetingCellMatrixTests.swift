@@ -965,14 +965,8 @@ private final class TestInMemoryEventCacheStore: EventCacheStoring {
     var snapshot: EventCacheSnapshot?
     init(snapshot: EventCacheSnapshot?) { self.snapshot = snapshot }
     func load() -> EventCacheSnapshot? { snapshot }
-    func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {
-        snapshot = EventCacheSnapshot(
-            version: 1,
-            savedAt: Date(),
-            rangeStart: rangeStart,
-            rangeEnd: rangeEnd,
-            events: events
-        )
+    func save(_ snapshot: EventCacheSnapshot) {
+        self.snapshot = snapshot
     }
     func clear() { snapshot = nil }
 }
@@ -990,6 +984,7 @@ private actor TestNoOpNotificationService: NotificationServicing {
 
 @MainActor
 private final class TestNoOpMeetingReminderController: CustomMeetingReminderControlling {
+    func discardReminders(for accountID: UUID) {}
     func cancelAll(closeActiveReminder: Bool) {}
     func reschedule(
         events: [CalendarEvent],

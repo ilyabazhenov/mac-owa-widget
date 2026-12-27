@@ -222,11 +222,16 @@ final class MCPMailTools {
 
     // MARK: - Plumbing
 
-    /// One provider request, counted against the shared budget and reported to the breaker.
-    /// Deletes a review draft that will not be sent. Best effort, in the background: a draft left
-    /// behind is clutter, not a sent email.
+    /// A settings edit can replace the mailbox while confirmation is open.
+    private func currentProvider(for account: CalendarAccount) -> (any MailProvider)? {
+        guard let provider = calendarService.mailProvider(accountID: account.id),
+              MailboxIdentity(provider.account) == MailboxIdentity(account) else { return nil }
+        return provider
+    }
+
+    /// Best-effort cleanup only through the mailbox that prepared the draft.
     private func discardDraft(_ ref: MailItemRef, _ account: CalendarAccount) {
-        guard let provider = calendarService.mailProvider(accountID: account.id) else { return }
+        guard let provider = currentProvider(for: account) else { return }
         let guardRef = accessGuard
         Task { @MainActor in
             await guardRef.acquireSlot()
@@ -264,7 +269,7 @@ final class MCPMailTools {
         context: String,
         _ operation: @Sendable (any MailProvider) async throws -> T
     ) async throws -> T {
-        guard let provider = calendarService.mailProvider(accountID: account.id) else {
+        guard let provider = currentProvider(for: account) else {
             throw ToolError(.notReady, "This account's mailbox is not available right now (no password saved, or OWA Widget is still starting).")
         }
         await accessGuard.acquireSlot()
@@ -1347,7 +1352,7 @@ final class MCPMailTools {
             }
             do {
                 let message = try await request(account, context: "mcp.mail.review") { try await $0.mailDraftForReview(ref) }
-                prepared = try MailPreparedSend.make(draft: message, outgoing: outgoing)
+                prepared = try MailPreparedSend.make(draft: message, outgoing: outgoing, mailbox: MailboxIdentity(account))
             } catch {
                 discardDraft(ref, account)
                 throw error
@@ -1410,7 +1415,11 @@ final class MCPMailTools {
         case .rejected:
             return .failure(.userDeclined, "The user declined in OWA Widget. Nothing was sent; do not retry unless the user asks.")
         case .handedOff where proposal.canOpenDraft:
+            guard canHandOff(), currentProvider(for: account) != nil else {
+                return .failure(.notReady, "Mailbox changed or another draft is open. Nothing was handed off or sent.")
+            }
             var request = MailComposeRequest(kind: kind, original: original, to: to, cc: cc, subject: shownSubject, body: body)
+            request.mailbox = prepared.mailbox
             var lost: [String] = []
             for file in files {
                 if let url = try? MailAttachmentFiles.writeCopy(file.file.data, name: file.file.name, under: MailAttachmentFiles.handoffDirectory) {
@@ -1446,7 +1455,7 @@ final class MCPMailTools {
         // the worst one for an email.
         // Every request of the send is paid for up front: the warm-up and each file, then SendItem.
         let sendRequests = files.isEmpty ? 1 : files.count + 2
-        guard accessGuard.permitRequest(count: sendRequests) == nil, let provider = calendarService.mailProvider(accountID: account.id) else {
+        guard accessGuard.permitRequest(count: sendRequests) == nil, let provider = currentProvider(for: account) else {
             discardDraft(prepared.draft, account)
             return .failure(.offline, "OWA Widget could not reach Exchange right now. Nothing was sent.")
         }

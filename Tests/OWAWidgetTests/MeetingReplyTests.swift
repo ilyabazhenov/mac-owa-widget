@@ -176,13 +176,14 @@ final class CalendarServiceReplyTests: XCTestCase {
 
     private final class NullCache: EventCacheStoring {
         func load() -> EventCacheSnapshot? { nil }
-        func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {}
+        func save(_ snapshot: EventCacheSnapshot) {}
         func clear() {}
     }
 
     private final class NullPresenter: MeetingInvitationAlertPresenting {
         func present(_ alerts: [MeetingInvitationAlert], events: [CalendarEvent], localization: MeetingInvitationLocalization, sound: MeetingReminderSound) {}
         func reconcile(with events: [CalendarEvent]) {}
+        func discardAlerts(for accountID: UUID) {}
         func dismissAll() {}
     }
 
