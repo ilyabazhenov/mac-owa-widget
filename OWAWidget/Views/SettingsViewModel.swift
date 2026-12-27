@@ -1,6 +1,22 @@
 import AppKit
 import Foundation
 
+/// Check the draft owner even when another mailbox is currently selected.
+/// A draft may have opened between the initial click and the confirmation.
+enum AccountRemovalStep: Equatable {
+    case confirm
+    case reviewDraft(UUID)
+    case remove
+
+    init(accountID: UUID, confirmed: Bool, draft: MailComposeRequest?) {
+        if let draft, draft.mailbox?.id == accountID {
+            self = .reviewDraft(draft.id)
+        } else {
+            self = confirmed ? .remove : .confirm
+        }
+    }
+}
+
 @MainActor
 final class SettingsViewModel: ObservableObject {
     @Published var accounts: [CalendarAccount] = []
@@ -293,6 +309,12 @@ final class SettingsViewModel: ObservableObject {
     var needsPasswordForChangedServer: Bool {
         guard !isAddingNew, let account = editingAccount, account.accountType.requiresPassword else { return false }
         return editingPassword.isEmpty && !canReuseStoredPassword
+    }
+
+    func editWouldOrphan(_ draft: MailComposeRequest?) -> Bool {
+        guard !isAddingNew, let owner = draft?.mailbox, let edited = editingAccount.map(normalizedForSaving),
+              owner.id == edited.id else { return false }
+        return MailboxIdentity(edited) != owner
     }
 
     func saveAccount(localization: LocalizationService) {

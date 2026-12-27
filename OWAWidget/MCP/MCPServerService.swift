@@ -246,7 +246,7 @@ final class MCPServerService: ObservableObject {
             calendarService: calendarService,
             accessGuard: accessGuard,
             handOff: { [weak mailService] request in mailService?.compose(request) },
-            canHandOff: { [weak mailService] in mailService?.settings.enabled ?? false },
+            canHandOff: { [weak mailService] in mailService?.settings.enabled == true && mailService?.composeRequest == nil },
             isEnabled: { [settingsSnapshot] in settingsSnapshot.current.serverEnabled && settingsSnapshot.current.isOn(.readMail) },
             canSend: { [settingsSnapshot] in settingsSnapshot.current.isOn(.prepareMail) },
             canOrganize: { [settingsSnapshot] in settingsSnapshot.current.isOn(.markMail) },
@@ -699,6 +699,7 @@ final class MCPServerService: ObservableObject {
     }
 
     private static func notifyNewClient(_ identity: MCPClientIdentity) {
+        guard PresentationPrivacy.current().permitsNotifications else { return }
         let localization = LocalizationService()
         let content = UNMutableNotificationContent()
         content.title = localization.tr("mcp.clients.notification.title")

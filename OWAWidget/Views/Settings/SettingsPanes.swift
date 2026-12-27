@@ -100,6 +100,9 @@ struct GeneralSettingsPane: View {
                 LabeledContent(localization.tr("preferences.shortcuts.openMail")) {
                     Text(Self.shortcutText(.openMail)).monospaced()
                 }
+                LabeledContent(localization.tr("palette.title")) {
+                    Text(Self.shortcutText(.commandPalette)).monospaced()
+                }
                 Text(localization.tr("preferences.shortcuts.always.hint"))
                     .font(.app(.footnote))
                     .foregroundStyle(.secondary)
@@ -176,6 +179,16 @@ struct SyncSettingsSection: View {
 // MARK: - Menu bar and popover
 
 struct MenuBarSettingsPane: View {
+    @AppStorage(TimelineFocus.key) private var focusMode = TimelineFocus.defaultMode
+    @AppStorage(DesktopAgendaPanel.enabledKey) private var desktopEnabled = false
+    @AppStorage(DesktopSections.key) private var sectionMask = DesktopSections.all.rawValue
+    private var sections: DesktopSections { .restored(sectionMask) }
+
+    private func selection(_ section: DesktopSections) -> Binding<Bool> {
+        Binding(get: { sections.contains(section) },
+                set: { sectionMask = sections.setting(section, enabled: $0).rawValue })
+    }
+
     @ObservedObject var vm: SettingsViewModel
     @EnvironmentObject private var localization: LocalizationService
 
@@ -202,10 +215,26 @@ struct MenuBarSettingsPane: View {
                     }
                 }
                 .pickerStyle(.menu)
+                Picker(localization.tr("timeline.focus"), selection: $focusMode) {
+                    ForEach(TimelineFocus.allCases, id: \.self) { mode in
+                        Text(localization.tr(mode.localizationKey)).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
                 Toggle(
                     localization.tr("preferences.timeline.dimPastMeetings"),
                     isOn: $vm.dimPastMeetingsOnTimeline
                 )
+            }
+
+            Section(localization.tr("desktop.section")) {
+                Toggle(localization.tr("desktop.show"), isOn: $desktopEnabled)
+                Toggle(localization.tr("desktop.meetings"), isOn: selection(.meetings))
+                    .disabled(sections == .meetings)
+                Toggle(localization.tr("desktop.availability"), isOn: selection(.availability))
+                    .disabled(sections == .availability)
+                Toggle(localization.tr("desktop.mail"), isOn: selection(.mail))
+                    .disabled(sections == .mail)
             }
         }
         .formStyle(.grouped)

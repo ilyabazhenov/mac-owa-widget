@@ -3,6 +3,7 @@ import Foundation
 // MARK: - Schedule (shared by system UN + in-app reminders)
 
 struct MeetingReminderItem: Codable, Sendable, Hashable {
+    let accountID: UUID?
     let eventID: String
     let title: String
     let startDate: Date
@@ -16,8 +17,10 @@ struct MeetingReminderItem: Codable, Sendable, Hashable {
         startDate: Date,
         endDate: Date,
         platform: MeetingPlatform,
-        joinURL: URL?
+        joinURL: URL?,
+        accountID: UUID? = nil
     ) {
+        self.accountID = accountID
         self.eventID = eventID
         self.title = title
         self.startDate = startDate
@@ -33,7 +36,8 @@ struct MeetingReminderItem: Codable, Sendable, Hashable {
             startDate: event.startDate,
             endDate: event.endDate,
             platform: event.platform,
-            joinURL: event.joinURL
+            joinURL: event.joinURL,
+            accountID: event.accountID
         )
     }
 

@@ -16,6 +16,7 @@ protocol MeetingInvitationAlertPresenting: AnyObject {
     /// Brings the panel in line with the calendar: drops invitations answered elsewhere or gone
     /// from the calendar, and closes the panel once nothing is left.
     func reconcile(with events: [CalendarEvent])
+    func discardAlerts(for accountID: UUID)
     func dismissAll()
 }
 
@@ -54,7 +55,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
 
     private var panel: NSPanel?
     private var hostingView: InvitationFirstMouseHostingView<MeetingInvitationBannerView>?
-    private var rows: [MeetingInvitationRow] = []
+    private(set) var rows: [MeetingInvitationRow] = []
     private var localization: MeetingInvitationLocalization = .english
     /// The same clock as `CalendarService`, so "today" on the panel matches the rest of the app.
     private let clock: () -> Date
@@ -132,6 +133,12 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
         }
     }
 
+    /// Account removal takes priority over in-flight RSVP, deletion and result timers.
+    func discardAlerts(for accountID: UUID) {
+        rows.removeAll { $0.alert.accountID == accountID }
+        if rows.isEmpty { closePanel() } else { refreshPanel() }
+    }
+
     func dismissAll() {
         rows = []
         closePanel()
@@ -139,7 +146,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
 
     // MARK: - Actions
 
-    private func respond(_ row: MeetingInvitationRow, action: MeetingResponseAction) {
+    func respond(_ row: MeetingInvitationRow, action: MeetingResponseAction) {
         #if DEBUG
         let tappedIndex = rows.firstIndex(where: { $0.id == row.id })
         DiagnosticLog.event(
@@ -228,7 +235,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
         }
     }
 
-    private func scheduleRemoval(of rowID: String) {
+    private func scheduleRemoval(of rowID: UUID) {
         let lifetime = resultLifetime
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: lifetime)
@@ -300,7 +307,7 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
     }
 
     private func showPanel() {
-        let panel = NSPanel(
+        let panel = MovableAlertPanel(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 160),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
             backing: .buffered,
@@ -370,21 +377,19 @@ final class MeetingInvitationAlertController: MeetingInvitationAlertPresenting {
     /// Same corner as the meeting reminder, stacked next to it when that one is on screen: two
     /// panels on top of each other would hide the older one completely.
     private func position(_ panel: NSPanel, size: NSSize) {
+        if (panel as? MovableAlertPanel)?.restoreDraggedPosition() == true { return }
         guard let screen = NotificationScreenPolicy.current.resolve() else { return }
         let placement = NotificationPosition.current
         let margin: CGFloat = 16
-        let gap: CGFloat = 8
-        var origin = placement.origin(in: screen.visibleFrame, contentSize: size, margin: margin)
+        let origin = placement.origin(in: screen.visibleFrame, contentSize: size, margin: margin)
 
         let neighbours = NSApp.windows.filter {
             $0 !== panel && $0 is NSPanel && $0.isVisible && $0.level == .floating
         }
-        for neighbour in neighbours where neighbour.frame.intersects(NSRect(origin: origin, size: size)) {
-            origin.y = placement.isTop
-                ? neighbour.frame.minY - size.height - gap
-                : neighbour.frame.maxY + gap
-        }
-        panel.setFrameOrigin(origin)
+        panel.setFrameOrigin(AlertPlacement.stackedOrigin(
+            preferred: origin, size: size, screen: screen.visibleFrame,
+            neighbours: neighbours.map(\.frame), fromTop: placement.isTop
+        ))
     }
 
     // MARK: - Helpers

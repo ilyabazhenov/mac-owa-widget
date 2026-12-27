@@ -14,7 +14,7 @@ final class TimelineMeetingLayoutTests: XCTestCase {
 
     func testScrollAnchorIsTwoHoursBeforeNowSnappedToHalfHour() throws {
         let now = try XCTUnwrap(calendar.date(byAdding: .minute, value: 14 * 60 + 17, to: calendar.startOfDay(for: dayStart)))
-        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: dayStart, now: now, calendar: calendar))
+        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: dayStart, now: now, calendar: calendar, mode: .twoHoursEarlier))
         XCTAssertEqual(calendar.component(.hour, from: anchor), 12)
         XCTAssertEqual(calendar.component(.minute, from: anchor), 0)
     }
@@ -23,7 +23,7 @@ final class TimelineMeetingLayoutTests: XCTestCase {
         // Paging to tomorrow at 14:17 must open tomorrow at 12:00, not at midnight.
         let now = try XCTUnwrap(calendar.date(byAdding: .minute, value: 14 * 60 + 17, to: calendar.startOfDay(for: dayStart)))
         let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: dayStart)))
-        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: tomorrow, now: now, calendar: calendar))
+        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: tomorrow, now: now, calendar: calendar, mode: .twoHoursEarlier))
         XCTAssertTrue(calendar.isDate(anchor, inSameDayAs: tomorrow))
         XCTAssertEqual(calendar.component(.hour, from: anchor), 12)
     }
@@ -31,7 +31,7 @@ final class TimelineMeetingLayoutTests: XCTestCase {
     func testScrollAnchorMatchesASlotOfThatDay() throws {
         let now = try XCTUnwrap(calendar.date(byAdding: .minute, value: 9 * 60 + 45, to: calendar.startOfDay(for: dayStart)))
         let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: dayStart)))
-        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: tomorrow, now: now, calendar: calendar))
+        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: tomorrow, now: now, calendar: calendar, mode: .twoHoursEarlier))
         let slots = TimelineMeetingLayout.makeHourSlots(events: [], sectionDate: tomorrow, calendar: calendar, referenceDate: now)
         XCTAssertTrue(slots.contains { $0.startDate == anchor })
     }
@@ -40,14 +40,14 @@ final class TimelineMeetingLayoutTests: XCTestCase {
         // The timeline scrolls by identity, not by date: the id it asks for must be one a row has.
         let now = try XCTUnwrap(calendar.date(byAdding: .minute, value: 9 * 60 + 45, to: calendar.startOfDay(for: dayStart)))
         let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: dayStart)))
-        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: tomorrow, now: now, calendar: calendar))
+        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: tomorrow, now: now, calendar: calendar, mode: .twoHoursEarlier))
         let slots = TimelineMeetingLayout.makeHourSlots(events: [], sectionDate: tomorrow, calendar: calendar, referenceDate: now)
         XCTAssertTrue(slots.map(\.id).contains(DayHourSlot.id(startingAt: anchor)))
     }
 
     func testScrollAnchorClampsToMidnightEarlyInTheDay() throws {
         let now = try XCTUnwrap(calendar.date(byAdding: .minute, value: 30, to: calendar.startOfDay(for: dayStart)))
-        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: dayStart, now: now, calendar: calendar))
+        let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(sectionDate: dayStart, now: now, calendar: calendar, mode: .twoHoursEarlier))
         XCTAssertEqual(anchor, calendar.startOfDay(for: dayStart))
     }
 
@@ -57,7 +57,7 @@ final class TimelineMeetingLayoutTests: XCTestCase {
         let now = try XCTUnwrap(calendar.date(byAdding: .minute, value: 24 * 60 + 20 * 60 + 16, to: calendar.startOfDay(for: dayStart)))
         let meeting = event(id: "a", startHour: 16, startMinute: 0, endHour: 17, endMinute: 0)
         let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(
-            sectionDate: dayStart, now: now, calendar: calendar, events: [meeting], visibleMinutes: 300
+            sectionDate: dayStart, now: now, calendar: calendar, events: [meeting], visibleMinutes: 300, mode: .twoHoursEarlier
         ))
         XCTAssertEqual(calendar.component(.hour, from: anchor), 15)
         XCTAssertEqual(calendar.component(.minute, from: anchor), 30)
@@ -68,7 +68,7 @@ final class TimelineMeetingLayoutTests: XCTestCase {
         let early = event(id: "a", startHour: 9, startMinute: 0, endHour: 10, endMinute: 0)
         let inView = event(id: "b", startHour: 13, startMinute: 0, endHour: 14, endMinute: 0)
         let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(
-            sectionDate: dayStart, now: now, calendar: calendar, events: [early, inView], visibleMinutes: 300
+            sectionDate: dayStart, now: now, calendar: calendar, events: [early, inView], visibleMinutes: 300, mode: .twoHoursEarlier
         ))
         XCTAssertEqual(calendar.component(.hour, from: anchor), 12)
     }
@@ -77,7 +77,7 @@ final class TimelineMeetingLayoutTests: XCTestCase {
         let now = try XCTUnwrap(calendar.date(byAdding: .minute, value: 20 * 60, to: calendar.startOfDay(for: dayStart)))
         let morning = event(id: "a", startHour: 9, startMinute: 0, endHour: 10, endMinute: 0)
         let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(
-            sectionDate: dayStart, now: now, calendar: calendar, events: [morning], visibleMinutes: 300
+            sectionDate: dayStart, now: now, calendar: calendar, events: [morning], visibleMinutes: 300, mode: .twoHoursEarlier
         ))
         XCTAssertEqual(calendar.component(.hour, from: anchor), 18)
     }
@@ -87,7 +87,7 @@ final class TimelineMeetingLayoutTests: XCTestCase {
         let now = try XCTUnwrap(calendar.date(byAdding: .minute, value: 24 * 60 + 14 * 60, to: calendar.startOfDay(for: dayStart)))
         let late = event(id: "a", startHour: 16, startMinute: 45, endHour: 17, endMinute: 30)
         let anchor = try XCTUnwrap(TimelineMeetingLayout.scrollAnchorSlotStart(
-            sectionDate: dayStart, now: now, calendar: calendar, events: [late], visibleMinutes: 300
+            sectionDate: dayStart, now: now, calendar: calendar, events: [late], visibleMinutes: 300, mode: .twoHoursEarlier
         ))
         XCTAssertEqual(calendar.component(.hour, from: anchor), 16)
         XCTAssertEqual(calendar.component(.minute, from: anchor), 0)

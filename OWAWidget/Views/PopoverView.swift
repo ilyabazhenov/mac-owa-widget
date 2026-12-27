@@ -18,6 +18,7 @@ struct PopoverView: View {
     @Environment(\.openWindow) private var openWindow
     private var popoverSize: PopoverSize { service.popoverSize }
     let contentHorizontalPadding: CGFloat = 12
+    @AppStorage(PresentationPrivacy.key) private var presenting = false
     @AppStorage(PopoverInboxPanelStore.key) private var inboxPanelShown = false
     /// The panel found room beside the popover; until it says otherwise, assume it did.
     @State private var inboxPanelPlaced = true
@@ -138,7 +139,7 @@ struct PopoverView: View {
         }
         .background {
             PopoverInboxPanelAttachment(
-                isEnabled: showsInboxPanel && !service.accounts.isEmpty,
+                isEnabled: !presenting && showsInboxPanel && !service.accounts.isEmpty,
                 width: CGFloat(popoverSize.width),
                 content: inboxPanelContent,
                 onShow: {
@@ -160,6 +161,10 @@ struct PopoverView: View {
         .animation(.easeInOut(duration: 0.18), value: selectedEvent?.id)
         .onEscapeKey(perform: handleEscape)
         .background(MailKeyboardMonitor(handle: handleReaderKey))
+        .onChange(of: service.accounts.map(\.id)) { ids in
+            if let selectedEvent, !ids.contains(selectedEvent.accountID) { closeMeetingDetail() }
+        }
+        .onChange(of: mailChrome.value.accountID) { _ in inboxReader.close(forget: true) }
         .onChange(of: showsInboxPanel) { shown in
             if !shown { inboxReader.close(forget: true) }
         }
@@ -525,7 +530,8 @@ struct PopoverView: View {
                 showsDayLabel: false,
                 // The wrap-up banner above already says today is free.
                 emptyMessage: selectedDayOffset == 0 && nextMeetingAfterToday != nil ? nil : emptyDayMessage,
-                isLoading: emptyDayNote == .loading
+                isLoading: emptyDayNote == .loading,
+                isSyncing: service.syncStatus.isSyncing
             )
         }
     }
@@ -670,7 +676,7 @@ struct PopoverView: View {
     }
 
     private func openMailCompose() {
-        mail.compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: ""))
+        mail.prepareBlankMessage()
         showComposeWindow()
     }
 

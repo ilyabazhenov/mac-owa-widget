@@ -3,7 +3,10 @@ import SwiftUI
 struct SettingsView: View {
     @StateObject private var vm: SettingsViewModel
     @EnvironmentObject private var localization: LocalizationService
+    @EnvironmentObject private var mail: MailService
+    @Environment(\.openWindow) private var openWindow
     @State private var accountPendingDeletion: CalendarAccount?
+    @State private var blockingDraftID: UUID?
     @AppStorage(SettingsPane.storageKey) private var storedPane: String = SettingsPane.general.rawValue
     @State private var searchText = ""
 
@@ -67,7 +70,7 @@ struct SettingsView: View {
             }
         }
         .sheet(item: $vm.editingAccount) { _ in
-            accountSheet
+            accountSheet.presentationShield()
         }
     }
 
@@ -97,6 +100,20 @@ struct SettingsView: View {
     }
 
     // MARK: - Accounts
+
+    private func requestRemoval(of account: CalendarAccount, confirmed: Bool = false) {
+        switch AccountRemovalStep(accountID: account.id, confirmed: confirmed, draft: mail.composeRequest) {
+        case .confirm:
+            accountPendingDeletion = account
+        case .reviewDraft(let id):
+            blockingDraftID = id
+            #if DEBUG
+            DebugTextLog.append("Account removal paused for open composer", to: "desktop.log")
+            #endif
+        case .remove:
+            vm.deleteAccount(account)
+        }
+    }
 
     private var accountsTab: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -142,7 +159,7 @@ struct SettingsView: View {
                             .help(localization.tr("settings.account.sheet.edit"))
 
                             Button {
-                                accountPendingDeletion = account
+                                requestRemoval(of: account)
                             } label: {
                                 Image(systemName: "trash")
                                     .foregroundStyle(.red)
@@ -153,20 +170,41 @@ struct SettingsView: View {
                         .padding(.vertical, 4)
                         .contextMenu {
                             Button(role: .destructive) {
-                                accountPendingDeletion = account
+                                requestRemoval(of: account)
                             } label: {
                                 Label(localization.tr("settings.accounts.remove"), systemImage: "trash")
                             }
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
-                                accountPendingDeletion = account
+                                requestRemoval(of: account)
                             } label: {
                                 Label(localization.tr("settings.accounts.remove"), systemImage: "trash")
                             }
                         }
                     }
                 }
+            }
+
+            if let draft = mail.composeRequest, draft.id == blockingDraftID {
+                HStack(spacing: 12) {
+                    Label(localization.tr("settings.accounts.remove.draft"), systemImage: "exclamationmark.triangle")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if mail.isAvailable, draft.mailbox == mail.mailbox {
+                        Button(localization.tr("settings.accounts.remove.openDraft")) {
+                            guard mail.composeRequest?.id == draft.id else { return }
+                            openWindow(id: "mail-compose")
+                        }
+                    } else {
+                        Button(localization.tr("settings.tab.mail")) {
+                            searchText = ""
+                            storedPane = SettingsPane.mail.rawValue
+                        }
+                    }
+                }
+                .padding(12)
+                .background(Color.orange.opacity(0.12))
             }
 
             Divider()
@@ -192,8 +230,8 @@ struct SettingsView: View {
             presenting: accountPendingDeletion
         ) { account in
             Button(localization.tr("settings.accounts.remove"), role: .destructive) {
-                vm.deleteAccount(account)
                 accountPendingDeletion = nil
+                requestRemoval(of: account, confirmed: true)
             }
             Button(localization.tr("settings.account.cancel"), role: .cancel) {
                 accountPendingDeletion = nil
@@ -240,12 +278,17 @@ struct SettingsView: View {
             HStack {
                 Button(localization.tr("settings.account.cancel")) { vm.cancelEditing() }
                     .keyboardShortcut(.cancelAction)
+                if vm.editWouldOrphan(mail.composeRequest) {
+                    Text(localization.tr("settings.account.editDraft"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer()
                 Button(vm.isAddingNew ? localization.tr("settings.account.add") : localization.tr("settings.account.save")) {
                     vm.saveAccount(localization: localization)
                 }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!vm.canSaveAccount)
+                    .disabled(!vm.canSaveAccount || vm.editWouldOrphan(mail.composeRequest))
             }
             .padding()
         }

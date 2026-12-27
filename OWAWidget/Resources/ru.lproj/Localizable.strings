@@ -17,6 +17,9 @@
 "settings.accounts.empty.title" = "Аккаунтов пока нет";
 "settings.accounts.empty.subtitle" = "Нажмите +, чтобы добавить аккаунт Exchange или Календарь macOS";
 "settings.accounts.remove" = "Удалить";
+"settings.account.editDraft" = "Перед сменой логина или сервера сохраните черновик и закройте окно письма.";
+"settings.accounts.remove.draft" = "В этом аккаунте открыто письмо. Чтобы удалить аккаунт, сначала сохраните черновик или закройте окно письма.";
+"settings.accounts.remove.openDraft" = "Вернуться к письму";
 "settings.accounts.remove.confirm.title" = "Удалить учётную запись?";
 "settings.accounts.remove.confirm.message" = "«%@» будет удалена, а сохранённый пароль — стёрт из Keychain. Это действие необратимо.";
 "settings.accounts.add" = "Добавить аккаунт";
@@ -665,6 +668,8 @@
 "mail.compose.quoted" = "%@, %@ — цитату добавит Exchange";
 "mail.compose.noAttachments" = "Картинки можно вставить прямо в текст (⌘V или перетащить). Файлы — кнопкой «Прикрепить» или перетащите их в окно.";
 "mail.compose.imagesTooLarge" = "Картинки занимают %@, а Exchange примет не больше %@: уберите часть из них.";
+"mail.compose.conflict" = "Письмо уже открыто. Сохраните или закройте его, затем повторите действие.";
+"mail.compose.otherMailbox" = "Вернитесь в исходный почтовый ящик, чтобы продолжить работу с черновиком.";
 "mail.compose.saveDraft" = "В черновики";
 "mail.compose.send" = "Отправить";
 "mail.compose.sendingIn" = "Отправка через %d с…";
@@ -883,9 +888,9 @@
 "settings.group.languageTheme" = "Язык и тема";
 "settings.search.prompt" = "Поиск";
 "settings.search.empty" = "Ничего не найдено";
-"settings.search.keywords.general" = "запуск автозапуск вход язык тема темная светлая оформление часовой пояс время горячие клавиши сочетания хоткей клавиатура обновления sparkle версия";
+"settings.search.keywords.general" = "запуск автозапуск вход язык тема темная светлая оформление часовой пояс время горячие клавиши сочетания хоткей клавиатура обновления sparkle версия быстрый поиск команды";
 "settings.search.keywords.accounts" = "аккаунт учетная запись exchange owa google icloud календарь пароль сервер сертификат вход синхронизация интервал";
-"settings.search.keywords.menuBar" = "строка меню отсчет обратный статус умный значок поповер окно размер таймлайн прошедшие приглушать счетчик";
+"settings.search.keywords.menuBar" = "строка меню отсчет обратный статус умный значок поповер окно размер таймлайн прошедшие приглушать счетчик рабочий стол виджет блоки фокус прокрутка время открытие календаря текущий час полчаса ближайшая встреча отступ";
 "settings.search.keywords.reminders" = "напоминания уведомления оповещения баннер звук экран позиция перед встречей";
 "settings.search.keywords.invitations" = "приглашения уведомления переносы отмены панель rsvp ответ счетчик конверт организатор комментарий серия без уведомления";
 "settings.search.keywords.mail" = "почта письма входящие уведомления счетчик непрочитанные рассылки беседы свайпы прочитанным проверка";
@@ -1051,3 +1056,31 @@
 "mail.error.sendUncertain" = "Связь прервалась во время отправки: письмо могло уйти. Проверьте «Отправленные», прежде чем отправлять снова.";
 "mail.error.recipientsUnverified" = "Письмо не отправлено: Exchange показал не всех получателей. Проверьте их в OWA.";
 "mail.error.removedAttachmentNotFound" = "Письмо не отправлено: убранный файл не нашёлся на сервере и ушёл бы вместе с письмом. Верните файл или перешлите письмо из OWA.";
+
+"desktop.show" = "Виджет на рабочем столе";
+"desktop.clear" = "На сегодня встреч больше нет";
+"desktop.incomplete" = "Календарь загружен не полностью";
+"desktop.busy" = "Занято до %@";
+
+"privacy.mode" = "Режим демонстрации экрана";
+"privacy.hidden" = "Скрыто на время демонстрации";
+
+"palette.title" = "Палитра команд";
+"palette.placeholder" = "Встречи, команды, письма или @имя";
+"palette.hint" = "↑ ↓ Выбрать    ↩ Открыть или скопировать адрес    Esc Закрыть";
+"palette.searchMail" = "Искать по всему ящику";
+"palette.failed" = "Адресная книга недоступна";
+
+"floating.show" = "Компактный календарь поверх окон";
+
+"desktop.section" = "Виджет рабочего стола";
+"desktop.meetings" = "Ближайшие встречи";
+"desktop.availability" = "Свободное время и занятость";
+"desktop.mail" = "Непрочитанные во входящих";
+"desktop.mail.unavailable" = "Нет данных о почте";
+
+"timeline.focus" = "Фокус при открытии календаря";
+"timeline.focus.currentHour" = "Текущий час";
+"timeline.focus.currentHalfHour" = "Текущие полчаса";
+"timeline.focus.nextMeeting" = "Ближайшая встреча";
+"timeline.focus.twoHoursEarlier" = "На два часа раньше";

@@ -669,12 +669,13 @@ final class CalendarServiceInvitationTests: XCTestCase {
             presented.append(alerts)
         }
         func reconcile(with events: [CalendarEvent]) {}
+        func discardAlerts(for accountID: UUID) {}
         func dismissAll() { dismissCount += 1 }
     }
 
     private final class NullCache: EventCacheStoring {
         func load() -> EventCacheSnapshot? { nil }
-        func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {}
+        func save(_ snapshot: EventCacheSnapshot) {}
         func clear() {}
     }
 
@@ -722,6 +723,41 @@ final class CalendarServiceInvitationTests: XCTestCase {
             loadPersistedAccounts: false,
             startBackgroundTasks: false
         )
+    }
+
+    func testAccountRemovalDropsPendingReplyAndIgnoresLateFailureOrSuccess() async throws {
+        for fail in [true, false] {
+            let controller = MeetingInvitationAlertController()
+            defer { controller.dismissAll() }
+            let owner = UUID()
+            let other = UUID()
+            let events = [invite("old", accountID: owner), invite("keep", accountID: other)]
+            let alerts = events.map {
+                MeetingInvitationAlert(change: .invited, eventIDs: [$0.id], accountID: $0.accountID,
+                                       title: $0.title, organizer: $0.organizer, startDate: $0.startDate,
+                                       endDate: $0.endDate, isAllDay: false)
+            }
+            controller.present(alerts, events: events, localization: .english, sound: .none)
+            let row = try XCTUnwrap(controller.rows.first)
+            var completed = false
+            controller.onRespond = { _, _, _ in
+                defer { completed = true }
+                if fail { throw URLError(.notConnectedToInternet) }
+                return false
+            }
+            controller.respond(row, action: .accept)
+            XCTAssertNotNil(controller.rows.first?.sendingAction)
+            controller.discardAlerts(for: owner)
+            XCTAssertEqual(controller.rows.map(\.alert.accountID), [other])
+            // An identically named replacement must not receive the old result or timer.
+            controller.present([alerts[0]], events: events, localization: .english, sound: .none)
+            for _ in 0..<100 where !completed { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertTrue(completed)
+            XCTAssertTrue(controller.rows.allSatisfy { $0.result == nil && $0.errorMessage == nil })
+            controller.discardAlerts(for: other)
+            controller.discardAlerts(for: owner)
+            XCTAssertTrue(controller.rows.isEmpty)
+        }
     }
 
     /// The app builds the panel itself (`invitationAlerts: nil`). Its buttons only work if that

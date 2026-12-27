@@ -16,6 +16,7 @@ protocol NotificationServicing: Actor {
 
 @MainActor
 protocol CustomMeetingReminderControlling: AnyObject {
+    func discardReminders(for accountID: UUID)
     func cancelAll(closeActiveReminder: Bool)
     func reschedule(
         events: [CalendarEvent],
@@ -32,7 +33,17 @@ final class CalendarService: ObservableObject {
     /// provides one. Read by the MCP server: `events` may come from a days-old cache or survive a
     /// failed sync, and a model answering from them has to know how fresh they are.
     @Published private(set) var eventCoverage: EventCoverage?
-    @Published private(set) var syncStatus: SyncStatus = .idle
+    // Coverage describes a date range, even for a partial cache. Only a successful
+    // full sync verifies the configured accounts. Keep that proof across a normal
+    // refresh, but never let entering .syncing erase a previous failure.
+    private var confirmedAccounts: Set<CalendarAccount>?
+    @Published private(set) var syncStatus: SyncStatus = .idle {
+        didSet {
+            if syncStatus.isError || syncStatus.isOfflineCached || syncStatus.blocksSync {
+                confirmedAccounts = nil
+            }
+        }
+    }
     /// The last sync failed for want of a connection (no VPN, no network) rather than with an
     /// answer from the server; a full successful sync clears it. Mail makes no background
     /// requests meanwhile: each would only wait out the same timeout.
@@ -40,7 +51,9 @@ final class CalendarService: ObservableObject {
     @Published private(set) var accounts: [CalendarAccount] = []
     /// Bumped whenever the providers are rebuilt (credentials changed, account added): the mail
     /// service drops what it read through the old ones.
-    @Published private(set) var providerGeneration = 0
+    @Published private(set) var providerGeneration = 0 {
+        didSet { confirmedAccounts = nil }
+    }
 
     /// `true` when the account store holds something this build could not read — most often a
     /// Keychain the user has not authorised yet after an update changed the app's code signature.
@@ -79,6 +92,7 @@ final class CalendarService: ObservableObject {
     private let notificationService: any NotificationServicing
     private let eventKitStore: any EventKitStoring
     private let customMeetingReminders: any CustomMeetingReminderControlling
+    private let usesPersistedAccounts: Bool
     private let eventCacheStore: any EventCacheStoring
     private let invitationTracker: any MeetingInvitationTracking
     /// Internal rather than private so tests can check the default panel gets its handlers.
@@ -399,8 +413,8 @@ final class CalendarService: ObservableObject {
     /// Whether the last sync read every account: only then is a meeting missing from `events`
     /// really absent, and "free" an honest answer.
     var calendarIsComplete: Bool {
-        eventCoverage != nil && accountsNeedingPassword.isEmpty
-            && !syncStatus.isError && !syncStatus.isOfflineCached && !syncStatus.blocksSync
+        eventCoverage != nil && !accountStoreUnreadable && accountsNeedingPassword.isEmpty
+            && confirmedAccounts == Set(accounts)
     }
 
     /// What else is on at the time of the given meetings (a folded series passes all its
@@ -450,6 +464,7 @@ final class CalendarService: ObservableObject {
         self.forgetPassword = forgetPassword
         self.passwordFor = passwordFor
         self.providers = providers
+        self.usesPersistedAccounts = loadPersistedAccounts
         self.eventCacheStore = eventCacheStore
         self.accountStore = accountStore
         self.eventKitStore = eventKitStore
@@ -593,6 +608,10 @@ final class CalendarService: ObservableObject {
         if Self.serverHost(of: previous) != Self.serverHost(of: account) {
             revokeServerTrust(for: previous)
         }
+        // Reusing a settings row must not reuse another mailbox's events or session.
+        if previous.accountType.supportsMail && MailboxIdentity(previous) != MailboxIdentity(account) {
+            discardCalendarData(for: previous.id)
+        }
         Task { await rebuildProviders() }
     }
 
@@ -701,6 +720,7 @@ final class CalendarService: ObservableObject {
         try KeychainService.delete(accountID: account.id)
         revokeServerTrust(for: account)
         accounts.removeAll { $0.id == account.id }
+        discardCalendarData(for: account.id)
         // No rollback here: the password and the pinned certificate are already gone, so putting
         // the account back would leave it unusable. Surface the failure instead — on the next
         // launch the account reappears from the stale container and has to be removed again.
@@ -708,6 +728,33 @@ final class CalendarService: ObservableObject {
             throw CalendarServiceError.accountPersistenceFailed
         }
         Task { await rebuildProviders() }
+    }
+
+    /// Drop data synchronously, before the next provider rebuild or any network wait.
+    func discardCalendarData(for accountID: UUID) {
+        providers.removeAll { $0.account.id == accountID }
+        providerGeneration += 1
+        // Every in-flight sync now discards its result. A failed account-store
+        // write can prevent the follow-up rebuild, so end the spinner here.
+        if syncStatus.isSyncing { syncStatus = .idle }
+        lastFetched[accountID] = nil
+        unsettledAnswers = unsettledAnswers.filter { $0.value.accountID != accountID }
+        events.removeAll { $0.accountID == accountID }
+        unhandledInvitationIDs.formIntersection(events.map(\.id))
+        eventFocusRequest = nil
+        if accounts.isEmpty {
+            events = []
+            eventCoverage = nil
+            eventCacheStore.clear()
+        } else {
+            eventCacheStore.removeEvents(for: accountID)
+        }
+        invitationAlerts.discardAlerts(for: accountID)
+        customMeetingReminders.discardReminders(for: accountID)
+        if !events.isEmpty {
+            customMeetingReminders.reschedule(events: events, leadMinutes: notificationLeadMinutes,
+                                              localization: notificationLocalization, sound: meetingReminderSound)
+        }
     }
 
     // MARK: - Sync
@@ -845,6 +892,7 @@ final class CalendarService: ObservableObject {
     }
 
     func setEventCoverageForTests(_ coverage: EventCoverage?) {
+        confirmedAccounts = coverage == nil ? nil : Set(accounts)
         eventCoverage = coverage
     }
 
@@ -1838,6 +1886,8 @@ final class CalendarService: ObservableObject {
             var fetchedByAccount: [UUID: [CalendarEvent]] = [:]
             var failures: [Error] = []
 
+            let generation = providerGeneration
+            let requestedAccounts = Set(accounts)
             await SyncDiagnostics.$syncID.withValue(syncID) {
                 await withTaskGroup(of: (UUID, Result<[CalendarEvent], Error>).self) { group in
                     for provider in activeProviders {
@@ -1858,6 +1908,21 @@ final class CalendarService: ObservableObject {
                     }
                 }
             }
+
+            // A removed provider may have completed after its replacement was installed.
+            guard generation == providerGeneration else { return }
+
+            // Update before publishing events and computing invitation conflicts.
+            // A provider that failed to initialize will be missing even on a clean pass.
+            if !failures.isEmpty {
+                confirmedAccounts = nil
+            } else if accountTypes == nil {
+                let allFetched = requestedAccounts.allSatisfy { fetchedByAccount[$0.id] != nil }
+                confirmedAccounts = allFetched ? requestedAccounts : nil
+            }
+            #if DEBUG
+            DebugTextLog.append("Calendar sync full=\(accountTypes == nil) failures=\(failures.count) verified=\(confirmedAccounts != nil)", to: "desktop.log")
+            #endif
 
             // Nothing came back at all: leave both the in-memory events and the cache exactly as
             // they were. The catch block owns that case — it decides between showing what is
@@ -1954,10 +2019,7 @@ final class CalendarService: ObservableObject {
                 } else {
                     // Not latched yet — treat as transient: keep showing cached events and
                     // let the next scheduled cycle retry.
-                    if events.isEmpty, let snapshot = eventCacheStore.load(), !snapshot.events.isEmpty {
-                        events = snapshot.events.sorted { $0.startDate < $1.startDate }
-                        eventCoverage = EventCoverage(snapshot: snapshot)
-                    }
+                    if events.isEmpty { loadCachedEvents() }
                     syncStatus = events.isEmpty
                         ? .error(error.localizedDescription)
                         : .offlineCached(error.localizedDescription)
@@ -1976,10 +2038,7 @@ final class CalendarService: ObservableObject {
                     syncRequestGate.recordTransientFailure(at: Date())
                     log.warning("Sync \(syncID, privacy: .public) entered transient OWA cooldown")
                 }
-                if events.isEmpty, let snapshot = eventCacheStore.load(), !snapshot.events.isEmpty {
-                    events = snapshot.events.sorted { $0.startDate < $1.startDate }
-                    eventCoverage = EventCoverage(snapshot: snapshot)
-                }
+                if events.isEmpty { loadCachedEvents() }
 
                 if events.isEmpty {
                     syncStatus = .error(error.localizedDescription)
@@ -2016,13 +2075,14 @@ final class CalendarService: ObservableObject {
     }
 
     private func rescheduleMeetingRemindersForCurrentEvents() async {
-        let currentEvents = events
+        let generation = providerGeneration
         let lead = notificationLeadMinutes
         let loc = notificationLocalization
         let sound = meetingReminderSound
 
         await notificationService.removeAllPendingMeetingNotifications()
-        customMeetingReminders.reschedule(events: currentEvents, leadMinutes: lead, localization: loc, sound: sound)
+        guard generation == providerGeneration else { return }
+        customMeetingReminders.reschedule(events: events, leadMinutes: lead, localization: loc, sound: sound)
     }
 
     // MARK: - Persistence
@@ -2034,6 +2094,7 @@ final class CalendarService: ObservableObject {
     func retryLoadingAccounts() {
         loadAccounts()
         guard !accountStoreUnreadable, !accounts.isEmpty else { return }
+        loadCachedEvents()
         Task {
             await rebuildProviders()
             syncNow()
@@ -2070,8 +2131,15 @@ final class CalendarService: ObservableObject {
     }
 
     private func loadCachedEvents() {
-        guard let snapshot = eventCacheStore.load() else { return }
-        events = snapshot.events.sorted { $0.startDate < $1.startDate }
+        // An unreadable account store is not evidence that accounts were deleted.
+        // Leave the encrypted cache intact and try again after access is restored.
+        guard !accountStoreUnreadable, !usesPersistedAccounts || !accounts.isEmpty,
+              let snapshot = eventCacheStore.load() else { return }
+        let allowed = Set(accounts.map(\.id))
+        let visible = snapshot.events.filter { !usesPersistedAccounts || allowed.contains($0.accountID) }
+        guard !visible.isEmpty || snapshot.events.isEmpty else { return }
+        confirmedAccounts = nil
+        events = visible.sorted { $0.startDate < $1.startDate }
         eventCoverage = EventCoverage(snapshot: snapshot)
     }
 

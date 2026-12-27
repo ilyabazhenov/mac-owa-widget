@@ -225,10 +225,12 @@ struct MeetingInvitationRow: Identifiable, Equatable {
     /// each attempt brings an AD lockout closer.
     var deleteBlocked = false
 
-    var id: String { alert.id }
+    // A replacement row must never inherit an older request's completion or timer.
+    let id = UUID()
 }
 
 struct MeetingInvitationBannerView: View {
+    @AppStorage(PresentationPrivacy.key) private var presenting = false
     let title: String
     let rows: [MeetingInvitationRow]
     let hiddenRowCount: Int
@@ -250,9 +252,10 @@ struct MeetingInvitationBannerView: View {
                 Image(systemName: "envelope.badge")
                     .font(.app(.body, weight: .semibold))
                     .foregroundStyle(accentColor)
-                Text(title)
+                Text(PresentationPrivacy(enabled: presenting).title(title, placeholder: "OWA Widget"))
                     .font(.app(.headline, weight: .semibold))
                     .lineLimit(1)
+                    .overlay { PanelDragHandle() }
                 Spacer(minLength: 8)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -275,9 +278,13 @@ struct MeetingInvitationBannerView: View {
                     Divider().padding(.horizontal, 12)
                 }
                 rowView(row)
+                    .opacity(presenting ? 0 : 1)
+                    .disabled(presenting)
+                    .allowsHitTesting(!presenting)
+                    .accessibilityHidden(presenting)
             }
 
-            if hiddenRowCount > 0 {
+            if !presenting && hiddenRowCount > 0 {
                 Divider().padding(.horizontal, 12)
                 Text(String(format: localization.moreFormat, hiddenRowCount))
                     .font(.app(.footnote))

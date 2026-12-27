@@ -51,12 +51,14 @@ final class MailComposeModel: ObservableObject {
 
     let request: MailComposeRequest
     let service: MailService
+    private let mailbox: MailboxIdentity?
     private let defaultSubject: String
     private var countdownTask: Task<Void, Never>?
     private var suggestTask: Task<Void, Never>?
 
     init(request: MailComposeRequest, service: MailService) {
         self.request = request
+        mailbox = request.mailbox ?? service.mailbox
         self.service = service
         to = request.to
         cc = request.cc
@@ -259,6 +261,10 @@ final class MailComposeModel: ObservableObject {
         suggestTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, let self else { return }
+            guard self.mailbox == self.service.mailbox else {
+                self.dismissSuggestions()
+                return
+            }
             let found = await self.service.suggestRecipients(text)
             guard !Task.isCancelled else { return }
             self.suggestions = Array(found.prefix(8))
@@ -321,7 +327,7 @@ final class MailComposeModel: ObservableObject {
     }
 
     /// Starts the undo countdown; the request goes to Exchange when it runs out.
-    func send() {
+    func send(countdownTick: Duration = .seconds(1)) {
         commit(.to)
         commit(.cc)
         guard canSend else { return }
@@ -331,7 +337,7 @@ final class MailComposeModel: ObservableObject {
             for remaining in stride(from: Self.undoSeconds, to: 0, by: -1) {
                 guard let self, !Task.isCancelled else { return }
                 self.phase = .countdown(remaining)
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: countdownTick)
             }
             guard let self, !Task.isCancelled else { return }
             await self.deliver(outgoing)
@@ -352,6 +358,7 @@ final class MailComposeModel: ObservableObject {
         phase = .sending
         Task {
             do {
+                try service.requireComposeAccount(mailbox)
                 _ = try await service.saveDraft(outgoing)
                 phase = .done(outgoing.kind, sent: false)
             } catch {
@@ -365,6 +372,7 @@ final class MailComposeModel: ObservableObject {
     private func deliver(_ outgoing: MailOutgoing) async {
         phase = .sending
         do {
+            try service.requireComposeAccount(mailbox)
             let prepared = try await service.prepareSend(outgoing)
             if prepared.matchesRequest {
                 try await service.sendPrepared(prepared)
@@ -399,7 +407,7 @@ final class MailComposeModel: ObservableObject {
     }
 }
 
-/// Hosts the compose view for the current request; a new request replaces the old one.
+/// Retains the current draft until its editor closes.
 struct MailComposeWindowContent: View {
     @ObservedObject var service: MailService
     @EnvironmentObject private var localization: LocalizationService
@@ -407,11 +415,33 @@ struct MailComposeWindowContent: View {
     var body: some View {
         Group {
             if let request = service.composeRequest {
+                let active = service.isAvailable && request.mailbox == service.mailbox
                 MailComposeView(request: request, service: service)
+                    .onDisappear { service.composeDidClose(requestID: request.id) }
                     .id(request.id)
+                    .safeAreaInset(edge: .top) {
+                        if service.composeConflict {
+                            HStack {
+                                Label(localization.tr("mail.compose.conflict"), systemImage: "info.circle")
+                                Spacer()
+                                Button { service.composeConflict = false } label: { Image(systemName: "xmark") }
+                                    .buttonStyle(.plain)
+                            }
+                            .font(.callout)
+                            .padding(10)
+                            .background(.bar)
+                        }
+                    }
+                    .opacity(active ? 1 : 0)
+                    .disabled(!active)
+                    .accessibilityHidden(!active)
+                    .allowsHitTesting(active)
+                    .overlay {
+                        if !active { Text(service.otherMailboxMessage).padding() }
+                    }
                     // The compose window can open without the mail window (an assistant's draft):
                     // it needs the user's address for the external-recipient check itself.
-                    .task(id: request.id) { await service.resolveOwnAddress() }
+                    .task(id: active) { if active { await service.resolveOwnAddress() } }
             } else {
                 Text(localization.tr("mail.compose.nothing"))
                     .foregroundStyle(.secondary)

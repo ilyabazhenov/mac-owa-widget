@@ -17,6 +17,9 @@
 "settings.accounts.empty.title" = "No accounts yet";
 "settings.accounts.empty.subtitle" = "Click + to add an Exchange or macOS Calendar account";
 "settings.accounts.remove" = "Remove";
+"settings.account.editDraft" = "Save your draft and close the compose window before changing the login or server.";
+"settings.accounts.remove.draft" = "This account has an open message. Save the draft or close the compose window before removing the account.";
+"settings.accounts.remove.openDraft" = "Return to message";
 "settings.accounts.remove.confirm.title" = "Remove account?";
 "settings.accounts.remove.confirm.message" = "“%@” will be removed and its saved password deleted from the Keychain. This cannot be undone.";
 "settings.accounts.add" = "Add Account";
@@ -665,6 +668,8 @@
 "mail.compose.quoted" = "%@ wrote, %@ — Exchange adds the quote";
 "mail.compose.noAttachments" = "Paste or drag pictures right into the text. Attach files with Attach or drag them into the window.";
 "mail.compose.imagesTooLarge" = "The pictures take %@, and Exchange accepts at most %@: remove some of them.";
+"mail.compose.conflict" = "A message is already open. Save or close it, then try again.";
+"mail.compose.otherMailbox" = "Switch back to the original mailbox to continue editing this draft.";
 "mail.compose.saveDraft" = "Save Draft";
 "mail.compose.send" = "Send";
 "mail.compose.sendingIn" = "Sending in %d s…";
@@ -883,9 +888,9 @@
 "settings.group.languageTheme" = "Language and theme";
 "settings.search.prompt" = "Search";
 "settings.search.empty" = "No matching settings";
-"settings.search.keywords.general" = "startup login launch language theme dark light appearance time zone shortcuts hotkey keyboard updates sparkle version";
+"settings.search.keywords.general" = "startup login launch language theme dark light appearance time zone shortcuts hotkey keyboard updates sparkle version quick search commands";
 "settings.search.keywords.accounts" = "account exchange owa google icloud calendar password server certificate login sync interval";
-"settings.search.keywords.menuBar" = "menu bar countdown status smart icon popover window size timeline past dim counter badge";
+"settings.search.keywords.menuBar" = "menu bar countdown status smart icon popover window size timeline past dim counter badge desktop widget sections focus scroll opening calendar current hour half hour next meeting offset";
 "settings.search.keywords.reminders" = "reminders notifications alerts banner sound screen position before meeting";
 "settings.search.keywords.invitations" = "invitations notifications rescheduled cancelled panel rsvp counter badge envelope organizer comment series notify";
 "settings.search.keywords.mail" = "mail email inbox notifications counter badge unread newsletters conversations swipe read check";
@@ -1051,3 +1056,31 @@
 "mail.error.sendUncertain" = "The connection broke while sending: the email may have gone out. Check Sent Items before sending again.";
 "mail.error.recipientsUnverified" = "Not sent: Exchange did not list every recipient. Check them in OWA.";
 "mail.error.removedAttachmentNotFound" = "Not sent: a file you removed was not found on the server and would have gone out. Restore it, or forward the email from OWA.";
+
+"desktop.show" = "Show desktop widget";
+"desktop.clear" = "No more meetings today";
+"desktop.incomplete" = "Calendar data incomplete";
+"desktop.busy" = "Busy until %@";
+
+"privacy.mode" = "Screen sharing mode";
+"privacy.hidden" = "Hidden while presenting";
+
+"palette.title" = "Command palette";
+"palette.placeholder" = "Meetings, actions, mail or @name";
+"palette.hint" = "↑ ↓ Select    ↩ Open or copy email    Esc Close";
+"palette.searchMail" = "Search entire mailbox";
+"palette.failed" = "Directory unavailable";
+
+"floating.show" = "Keep compact calendar on top";
+
+"desktop.section" = "Desktop widget";
+"desktop.meetings" = "Upcoming meetings";
+"desktop.availability" = "Free and busy time";
+"desktop.mail" = "Unread inbox count";
+"desktop.mail.unavailable" = "Mail count unavailable";
+
+"timeline.focus" = "Focus when opening calendar";
+"timeline.focus.currentHour" = "Current hour";
+"timeline.focus.currentHalfHour" = "Current half hour";
+"timeline.focus.nextMeeting" = "Next meeting";
+"timeline.focus.twoHoursEarlier" = "Two hours earlier";

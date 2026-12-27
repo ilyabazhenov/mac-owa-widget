@@ -744,12 +744,24 @@ struct MailKeyboardMonitor: NSViewRepresentable {
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let window = self.window, event.window === window else { return event }
+                // NSEvent monitors run outside SwiftUI's disabled environment.
+                guard PresentationPrivacy.current().permitsInteraction else { return event }
                 if window.firstResponder is NSText { return event }
                 return self.handle?(event) == true ? nil : event
             }
         }
 
         // Removed in viewDidMoveToWindow when the window goes away.
+    }
+}
+
+/// Reset account-local selection, search, snapshots and pending reader tasks
+/// together. The separate compose window keeps its own draft identity.
+struct MailAccountWindow: View {
+    @ObservedObject var service: MailService
+
+    var body: some View {
+        MailWindowView(service: service).id(service.mailbox)
     }
 }
 
@@ -763,6 +775,7 @@ struct MailWindowView: View {
     @AppStorage(MailColumnWidths.sidebar.key) private var sidebarWidth: Double = 0
     @AppStorage(MailColumnWidths.list.key) private var listWidth: Double = 0
     @AppStorage(MailColumnWidths.agenda.key) private var agendaWidth: Double = 0
+    @AppStorage(PresentationPrivacy.key) private var presenting = false
     @AppStorage("mailShowsAgenda") private var showsAgenda = true
     /// The calendar column needs the calendar; tests and previews may build the window without one.
     var hasCalendar = true
@@ -818,16 +831,19 @@ struct MailWindowView: View {
                     .background(Color(nsColor: .windowBackgroundColor))
                 }
                 .background(MailKeyboardMonitor(handle: handleKey))
-                .searchable(text: $model.searchFilters.text, placement: .toolbar, prompt: localization.tr("mail.search.placeholder"))
-                .onSubmit(of: .search) { Task { await model.submitSearch() } }
+                .searchable(text: searchText, placement: .toolbar, prompt: localization.tr("mail.search.placeholder"))
+                .onSubmit(of: .search) {
+                    guard PresentationPrivacy.current().permitsInteraction else { return }
+                    Task { await model.submitSearch() }
+                }
                 .onChange(of: model.searchFilters.text) { text in
                     if text.isEmpty, model.isSearching {
                         model.clearSearch()
                         Task { await model.reloadList() }
                     }
                 }
-                .navigationTitle(windowTitle)
-                .navigationSubtitle(MailPresentation.windowSubtitle(
+                .navigationTitle(presenting ? localization.tr("privacy.hidden") : windowTitle)
+                .navigationSubtitle(presenting ? "" : MailPresentation.windowSubtitle(
                     unread: model.isSearching || model.selectedFolderInfo?.distinguished == .sentitems ? nil : model.selectedFolderInfo?.unreadCount,
                     lastChecked: service.lastChecked,
                     unreadOnly: model.mode == .unread && !model.isSearching,
@@ -847,7 +863,7 @@ struct MailWindowView: View {
                         MailUnreadFilterToggle(model: model)
                         MailListOptionsMenu(model: model, service: service)
                         Button {
-                            service.compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: ""))
+                            service.prepareBlankMessage()
                             openWindow(id: "mail-compose")
                         } label: {
                             Label(localization.tr("mail.action.new"), systemImage: "square.and.pencil")
@@ -883,27 +899,37 @@ struct MailWindowView: View {
                 .task {
                     await service.resolveOwnAddress()
                 }
-                .task(id: service.account?.id) {
+                .task(id: service.mailbox) {
                     // Opened from the inbox panel: start on its folder rather than load the
                     // window's own first and switch right after.
                     await model.start(folder: service.openRequest?.folder)
                     consumeOpenRequest()
                 }
                 .onChange(of: service.openRequest) { _ in consumeOpenRequest() }
+                .onChange(of: presenting) { if $0 { model.cancelPendingRead() } }
                 .onChange(of: service.lastChecked) { _ in Task { await model.syncFolderCounts() } }
             }
         }
         .frame(minWidth: MailColumnWidths.windowMin, minHeight: 560)
         .onAppear {
-            service.windowDidAppear()
+            service.windowDidAppear(model)
             MailContentBlocker.prepare()
             MailReaderWebKit.prewarm()
         }
         .onDisappear {
-            service.windowDidDisappear()
+            service.windowDidDisappear(model)
             MailAttachmentFiles.clearPreviews()
             MailReaderWebKit.release()
         }
+    }
+
+    // Search lives in the native window toolbar, outside the content overlay.
+    private var searchText: Binding<String> {
+        Binding(get: { PresentationPrivacy(enabled: presenting).visibleText(model.searchFilters.text) },
+                set: { text in
+                    guard !presenting, PresentationPrivacy.current().permitsInteraction else { return }
+                    model.searchFilters.text = text
+                })
     }
 
     private var windowTitle: String {
@@ -968,6 +994,11 @@ struct MailWindowView: View {
     private func consumeOpenRequest() {
         guard let request = service.openRequest else { return }
         service.openRequest = nil
+        if let text = request.searchText {
+            model.searchFilters = MailSearchFilters(text: text)
+            Task { await model.submitSearch() }
+            return
+        }
         if let notice = request.notice {
             model.showLinkNotice(notice)
             return

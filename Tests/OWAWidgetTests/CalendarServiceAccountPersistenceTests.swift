@@ -40,7 +40,7 @@ final class CalendarServiceAccountPersistenceTests: XCTestCase {
         )
     }
 
-    private func makeService(keyAvailable: Bool) -> CalendarService {
+    private func makeService(keyAvailable: Bool, cache: any EventCacheStoring = EmptyEventCacheStore()) -> CalendarService {
         let secureStore = SecureStore(
             directory: directory,
             keyProvider: keyAvailable
@@ -49,7 +49,7 @@ final class CalendarServiceAccountPersistenceTests: XCTestCase {
         )
         return CalendarService(
             providers: [],
-            eventCacheStore: EmptyEventCacheStore(),
+            eventCacheStore: cache,
             accountStore: CalendarService.makeAccountStore(secureStore: secureStore, defaults: defaults),
             notificationService: SilentNotificationService(),
             customMeetingReminders: SilentMeetingReminderController(),
@@ -79,6 +79,33 @@ final class CalendarServiceAccountPersistenceTests: XCTestCase {
     // for a store it merely failed to read, the obvious next step — adding the account again —
     // would persist a one-element list over the accounts still on disk. So the two states have to
     // stay distinguishable at the service level.
+
+    func testCachedMeetingsRequireAnAccessibleMatchingAccountAfterRestart() {
+        let local = SecureStore(directory: directory, keyProvider: InMemorySecureStoreKeyProvider(key: key))
+        let cache = EventCacheStore(secureStore: local, userDefaults: defaults, legacyKey: nil)
+        let now = Date()
+        func meeting(_ name: String, _ id: UUID) -> CalendarEvent {
+            CalendarEvent(id: name, title: name, startDate: now, endDate: now + 600,
+                          location: nil, bodyPreview: nil, joinURL: nil, platform: .generic,
+                          isAllDay: false, organizer: nil, accountID: id)
+        }
+        let removedID = UUID()
+        cache.save(events: [meeting("active", makeAccount().id), meeting("removed", removedID)],
+                   rangeStart: now, rangeEnd: now + 86400)
+        let savedAt = cache.load()?.savedAt
+        let empty = makeService(keyAvailable: true, cache: cache)
+        XCTAssertTrue(empty.events.isEmpty)
+        XCTAssertNil(empty.eventCoverage)
+        seedEncryptedAccount()
+        let locked = makeService(keyAvailable: false, cache: cache)
+        XCTAssertTrue(locked.events.isEmpty)
+        XCTAssertEqual(cache.load()?.events.count, 2)
+        let restored = makeService(keyAvailable: true, cache: cache)
+        XCTAssertEqual(restored.events.map(\.id), ["active"])
+        restored.discardCalendarData(for: removedID)
+        XCTAssertEqual(cache.load()?.events.map(\.id), ["active"])
+        XCTAssertEqual(cache.load()?.savedAt, savedAt)
+    }
 
     func testAccountStoreUnreadableIsFalseOnCleanInstall() {
         let service = makeService(keyAvailable: true)
@@ -322,7 +349,7 @@ final class CalendarServiceAccountPersistenceTests: XCTestCase {
 /// Shared across the CalendarService suites; not file-private for that reason.
 final class EmptyEventCacheStore: EventCacheStoring {
     func load() -> EventCacheSnapshot? { nil }
-    func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {}
+    func save(_ snapshot: EventCacheSnapshot) {}
     func clear() {}
 }
 
@@ -335,6 +362,7 @@ actor SilentNotificationService: NotificationServicing {
 
 @MainActor
 final class SilentMeetingReminderController: CustomMeetingReminderControlling {
+    func discardReminders(for accountID: UUID) {}
     func cancelAll(closeActiveReminder: Bool) {}
     func reschedule(
         events: [CalendarEvent],

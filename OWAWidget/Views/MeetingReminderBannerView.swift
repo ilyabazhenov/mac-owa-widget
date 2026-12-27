@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MeetingReminderBannerView: View {
+    @AppStorage(PresentationPrivacy.key) private var presenting = false
     let title: String
     let subtitle: String
     let items: [MeetingReminderItem]
@@ -13,17 +14,18 @@ struct MeetingReminderBannerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(title)
+                Text(PresentationPrivacy(enabled: presenting).title(title, placeholder: "OWA Widget"))
                     .font(.app(.headline, weight: .semibold))
                     .multilineTextAlignment(.leading)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay { PanelDragHandle() }
 
             }
             .padding(.horizontal, 12)
             .padding(.top, 10)
 
-            Text(subtitle)
+            Text(presenting ? items.first.map(timeRange) ?? "" : subtitle)
                 .font(.app(.footnote))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -32,6 +34,10 @@ struct MeetingReminderBannerView: View {
                 .padding(.bottom, 10)
 
             meetingRows
+                .opacity(presenting ? 0 : 1)
+                .disabled(presenting)
+                .allowsHitTesting(!presenting)
+                .accessibilityHidden(presenting)
 
             Divider()
                 .opacity(0.7)

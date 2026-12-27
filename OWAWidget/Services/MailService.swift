@@ -131,7 +131,20 @@ struct MailOpenRequest: Equatable {
     var messageID: String? = nil
     /// Shown in the window instead of opening anything: a link it could not follow.
     var notice: MailListNotice? = nil
+    /// An explicit mailbox search from the palette, using the mail window's own search session.
+    var searchText: String? = nil
     let token = UUID()
+}
+
+/// A settings row keeps its UUID when its Exchange login or server changes.
+struct MailboxIdentity: Hashable, Sendable {
+    let id: UUID
+    private let binding: String
+
+    @MainActor init(_ account: CalendarAccount) {
+        id = account.id
+        binding = CalendarService.credentialBinding(of: account) ?? "\(account.serverURL)|\(account.email)"
+    }
 }
 
 /// What the compose window starts from.
@@ -149,6 +162,8 @@ struct MailComposeRequest: Identifiable, Equatable {
     /// Files to attach as the window opens: an assistant's email handed over to finish here.
     /// Files on disk, not bytes: the request is compared whole.
     var attachmentFiles: [URL] = []
+    /// Bind the editor before SwiftUI creates the window, including MCP hand-offs.
+    var mailbox: MailboxIdentity?
 
     /// A new message from a `mailto:` link (RFC 6068): the addresses before `?`, then `to`, `cc`,
     /// `subject` and `body` from the query. Approval portals put the request's number in the
@@ -215,6 +230,7 @@ final class MailPopoverChrome: ObservableObject {
     struct Value: Equatable {
         var isAvailable = false
         var showsPopoverSection = false
+        var accountID: UUID?
     }
 
     @Published fileprivate(set) var value = Value()
@@ -308,7 +324,8 @@ final class MailService: ObservableObject {
     @Published private(set) var lastChecked: Date?
     @Published private(set) var checkState: MailLoadState = .idle
     @Published var openRequest: MailOpenRequest?
-    @Published var composeRequest: MailComposeRequest?
+    @Published var composeConflict = false
+    @Published private(set) var composeRequest: MailComposeRequest?
     /// Every successful change to a message, so open lists can update the row in place.
     @Published private(set) var changeGeneration = 0
     /// The user's own address, once looked up: excluded from reply-all, and its domain tells
@@ -328,9 +345,12 @@ final class MailService: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     let popoverChrome = MailPopoverChrome()
     private var popoverChromeRefreshPending = false
+    // Account IDs alone cannot detect A -> B -> A or a credentials rebuild.
+    private var mailboxGeneration = 0
     private var isChecking = false
     private var isResolvingOwnAddress = false
     private var lastCountsRefresh: Date?
+    private(set) weak var mailWindow: MailWindowModel?
     private(set) var isWindowOpen = false
     private(set) var isPanelReaderOpen = false
     /// The inbox's id, learned from the unread check or the folder list.
@@ -380,7 +400,8 @@ final class MailService: ObservableObject {
     /// Brings `popoverChrome` up to date; publishes only when something it holds changed.
     private func refreshPopoverChrome() {
         popoverChromeRefreshPending = false
-        let value = MailPopoverChrome.Value(isAvailable: isAvailable, showsPopoverSection: showsPopoverSection)
+        let value = MailPopoverChrome.Value(isAvailable: isAvailable, showsPopoverSection: showsPopoverSection,
+                                           accountID: isAvailable ? account?.id : nil)
         if popoverChrome.value != value { popoverChrome.value = value }
     }
 
@@ -397,7 +418,7 @@ final class MailService: ObservableObject {
         calendarService.$providerGeneration
             .dropFirst()
             .sink { [weak self] _ in
-                Task { @MainActor in self?.providersChanged() }
+                MainActor.assumeIsolated { self?.providersChanged() }
             }
             .store(in: &cancellables)
         // An invitation open in the reader drops its answer buttons once the calendar learns the
@@ -460,6 +481,8 @@ final class MailService: ObservableObject {
         return accounts.first
     }
 
+    var mailbox: MailboxIdentity? { account.map(MailboxIdentity.init) }
+
     var isAvailable: Bool { settings.enabled && account != nil }
 
     /// The count for the menu bar label; zero while the badge is off.
@@ -511,7 +534,7 @@ final class MailService: ObservableObject {
         pollTimer = nil
         guard settings.enabled else { return }
         let interval = TimeInterval(settings.pollMinutes * 60)
-        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in await self?.checkInbox() }
         }
         Task { await checkInbox() }
@@ -533,10 +556,12 @@ final class MailService: ObservableObject {
             return
         }
         guard evenOffline || !isOffline else { return }
+        let generation = mailboxGeneration
         isChecking = true
-        defer { isChecking = false }
+        defer { if generation == mailboxGeneration { isChecking = false } }
         do {
             let counts = try await provider.mailFolderCounts([.distinguished(.inbox)])
+            guard generation == mailboxGeneration, self.account?.id == account.id else { return }
             let unread = counts.first?.unreadCount ?? 0
             if let id = counts.first?.id { inboxFolderID = id }
             if let inbox = counts.first { inboxCountsObserver?(account.id, inbox.unreadCount, inbox.totalCount) }
@@ -552,6 +577,7 @@ final class MailService: ObservableObject {
                     applyUnreadPage([], full: false)
                 } else {
                     let page = try await provider.mailConversations(in: .distinguished(.inbox), cursor: .first, filter: .unread)
+                    guard generation == mailboxGeneration, self.account?.id == account.id else { return }
                     applyUnreadPage(page.conversations.filter(\.isUnread), full: page.nextCursor != nil)
                 }
             }
@@ -562,7 +588,8 @@ final class MailService: ObservableObject {
                 await refreshPanelList(minInterval: 0)
             }
         } catch {
-            report(error, context: "mail.checkInbox")
+            report(error, from: provider, context: "mail.checkInbox")
+            guard generation == mailboxGeneration, self.account?.id == account.id else { return }
             checkState = .failed(message(for: error))
         }
     }
@@ -575,13 +602,34 @@ final class MailService: ObservableObject {
         guard settings.enabled else { throw MailError.notSupported }
         guard let account, let provider = backend?.mailProvider(accountID: account.id) else { throw MailError.notSupported }
         guard !isBlocked else { throw MailError.blocked(Self.blockedMessage) }
+        let generation = mailboxGeneration
         do {
             let result = try await operation(provider)
+            // Mutation callers must still learn whether a send succeeded.
+            guard generation == mailboxGeneration else { return result }
             // The server answered: whatever the calendar last saw, the connection is back.
             isOffline = false
             return result
         } catch {
-            report(error, context: context)
+            report(error, from: provider, context: context)
+            throw error
+        }
+    }
+
+    /// List, reader and bulk-operation results belong to the mailbox that started
+    /// them. A stale completion must not populate a cache or start another batch.
+    /// The send path separately needs the actual server outcome even after a switch.
+    private func performInMailbox<T: Sendable>(
+        _ context: String, _ operation: @Sendable (any MailProvider) async throws -> T
+    ) async throws -> T {
+        let generation = mailboxGeneration
+        let owner = mailbox
+        do {
+            let result = try await perform(context, operation)
+            guard generation == mailboxGeneration, owner == mailbox else { throw CancellationError() }
+            return result
+        } catch {
+            guard generation == mailboxGeneration, owner == mailbox else { throw CancellationError() }
             throw error
         }
     }
@@ -594,7 +642,7 @@ final class MailService: ObservableObject {
         unreadPageWasFull = full
         let ids = Set(conversations.map(\.id))
         defer { seenUnreadIDs = (seenUnreadIDs ?? []).union(ids).intersection(ids) }
-        guard let seen = seenUnreadIDs, settings.notifyMode != .off else { return }
+        guard PresentationPrivacy.current(in: defaults).permitsNotifications, let seen = seenUnreadIDs, settings.notifyMode != .off else { return }
         let vip = settings.notifyMode == .important ? (backend?.mailVIPNames ?? []) : []
         let fresh = conversations.filter { conversation in
             guard !seen.contains(conversation.id) else { return false }
@@ -623,7 +671,9 @@ final class MailService: ObservableObject {
         UNUserNotificationCenter.current().add(request)
     }
 
-    private func report(_ error: Error, context: String) {
+    /// The calendar still uses this session after a UI switch or disabling mail.
+    private func report(_ error: Error, from provider: any MailProvider, context: String) {
+        guard backend?.mailProvider(accountID: provider.account.id) === provider else { return }
         if MailCancellation.isCancellation(error) { return }
         log.error("\(context, privacy: .public) failed: \(error.localizedDescription, privacy: .private)")
         // The case alone (`notFound`, `serverError("ErrorAccessDenied")`, a URLError code):
@@ -634,7 +684,9 @@ final class MailService: ObservableObject {
     }
 
     func loadFolders() async throws {
+        let generation = mailboxGeneration
         let loaded = try await perform("mail.folders") { try await $0.mailFolders() }
+        guard generation == mailboxGeneration else { throw CancellationError() }
         folders = MailFolderTree.ordered(loaded)
         if let inbox = folders.first(where: { $0.distinguished == .inbox }) {
             inboxFolderID = inbox.id
@@ -656,12 +708,15 @@ final class MailService: ObservableObject {
     func refreshFolderCounts(minInterval: TimeInterval = 10) async {
         guard !folders.isEmpty, !isOffline else { return }
         if let last = lastCountsRefresh, Date().timeIntervalSince(last) < minInterval { return }
+        let generation = mailboxGeneration
         lastCountsRefresh = Date()
         let refs = folders.filter { $0.distinguished != .msgfolderroot }.map { MailFolderRef.id($0.id) }
         var fresh: [String: MailFolder] = [:]
         do {
             for chunk in refs.chunked(100) {
-                for folder in try await perform("mail.folderCounts", { try await $0.mailFolderCounts(chunk) }) {
+                let counts = try await perform("mail.folderCounts") { try await $0.mailFolderCounts(chunk) }
+                guard generation == mailboxGeneration else { return }
+                for folder in counts {
                     fresh[folder.id] = folder
                 }
             }
@@ -689,8 +744,9 @@ final class MailService: ObservableObject {
         let folder = panelFolder
         panelListGeneration += 1
         let generation = panelListGeneration
+        let mailbox = mailboxGeneration
         panelLoadsInFlight += 1
-        defer { panelLoadsInFlight -= 1 }
+        defer { if mailbox == mailboxGeneration { panelLoadsInFlight -= 1 } }
         do {
             let byConversation = settings.groupByConversation
             let page = try await perform("mail.panelList") {
@@ -721,8 +777,9 @@ final class MailService: ObservableObject {
         guard let cursor = panelNextCursor, !isLoadingMorePanelList, panelLoadsInFlight == 0, isAvailable, !isBlocked, !isOffline else { return }
         let folder = panelFolder
         let generation = panelListGeneration
+        let mailbox = mailboxGeneration
         isLoadingMorePanelList = true
-        defer { isLoadingMorePanelList = false }
+        defer { if mailbox == mailboxGeneration { isLoadingMorePanelList = false } }
         do {
             let byConversation = settings.groupByConversation
             let page = try await perform("mail.panelList") {
@@ -774,11 +831,13 @@ final class MailService: ObservableObject {
     /// unread mark and the folder its count before the fresh counts come back. The counts are
     /// asked for even when marking stopped halfway, so the panel shows what the server has.
     func markPanelFolderRead() async throws {
+        let generation = mailboxGeneration
         let folder = panelFolder
         let folderID = panelFolderInfo?.id
         do {
             try await markAllRead(in: folder)
         } catch {
+            guard generation == mailboxGeneration else { throw error }
             await refreshFolderCounts(minInterval: 0)
             await checkInbox()
             throw error
@@ -801,6 +860,7 @@ final class MailService: ObservableObject {
     /// A swipe to the left in the panel: the row leaves at once, the conversation goes to Deleted
     /// Items, and the panel offers Undo. A refusal puts the row back where it was.
     func deletePanelConversation(_ conversation: MailConversationSummary) async {
+        let generation = mailboxGeneration
         guard let index = panelList.firstIndex(where: { $0.id == conversation.id }) else { return }
         let folder = panelFolder
         let folderID = panelFolderInfo?.id
@@ -813,6 +873,7 @@ final class MailService: ObservableObject {
             showPanelNotice(.deleted(deletion, positions: [conversation.id: index], folder: folder))
             await refreshFolderCounts(minInterval: 0)
         } catch {
+            guard generation == mailboxGeneration else { return }
             if folder == panelFolder, !panelList.contains(where: { $0.id == conversation.id }) {
                 panelList.insert(conversation, at: min(index, panelList.count))
                 panelRowsRevision += 1
@@ -825,6 +886,7 @@ final class MailService: ObservableObject {
     /// Puts what the last panel swipe deleted back in its folder and its place in the list. The
     /// list is then read again: the messages came back under new ids.
     func undoPanelDelete() async {
+        let generation = mailboxGeneration
         guard case .deleted(let deletion, let positions, let folder)? = panelNotice, deletion.canUndo else { return }
         dismissPanelNotice()
         let restored = deletion.conversations.filter { conversation in !panelList.contains { $0.id == conversation.id } }
@@ -837,6 +899,7 @@ final class MailService: ObservableObject {
         do {
             try await restore(deletion)
         } catch {
+            guard generation == mailboxGeneration else { return }
             let ids = Set(restored.map(\.id))
             if folder == panelFolder {
                 panelList.removeAll { ids.contains($0.id) }
@@ -853,6 +916,7 @@ final class MailService: ObservableObject {
     /// A swipe to the right in the panel: an unread conversation is marked read, a read one
     /// unread. Shown at once, put back if the server refuses.
     func togglePanelRead(_ conversation: MailConversationSummary) async {
+        let generation = mailboxGeneration
         guard let current = panelList.first(where: { $0.id == conversation.id }) else { return }
         let isRead = current.isUnread
         let after = isRead ? 0 : max(1, current.unreadCount)
@@ -864,6 +928,7 @@ final class MailService: ObservableObject {
             // Adjusts the inbox count itself, from the row as it was.
             try await setRead(conversations: [current], isRead)
         } catch {
+            guard generation == mailboxGeneration else { return }
             if folder == panelFolder { replacePanelRow(current) }
             if let folderID { adjustFolderUnread([folderID: current.unreadCount - after]) }
             if !MailCancellation.isCancellation(error) { showPanelNotice(.failed) }
@@ -948,7 +1013,7 @@ final class MailService: ObservableObject {
     /// A page of a folder as the mail window lists it: conversations, or messages when the user
     /// turned grouping off (`byConversation`).
     func conversations(in folder: MailFolderRef, cursor: MailListCursor, filter: MailListFilter, byConversation: Bool = true) async throws -> MailConversationPage {
-        try await perform("mail.list") { try await Self.listPage($0, in: folder, cursor: cursor, filter: filter, byConversation: byConversation) }
+        try await performInMailbox("mail.list") { try await Self.listPage($0, in: folder, cursor: cursor, filter: filter, byConversation: byConversation) }
     }
 
     /// Conversations (`FindConversation`), or each message as a row of its own (`FindItem`).
@@ -976,7 +1041,7 @@ final class MailService: ObservableObject {
             return cached
         }
         let ignored = includingDeleted ? [] : folders.filter { $0.distinguished == .deleteditems }.map(\.id)
-        let loaded = try await perform("mail.thread") {
+        let loaded = try await performInMailbox("mail.thread") {
             try await $0.mailThread(conversationID: conversationID, ignoringFolders: ignored)
         }
         if !includingDeleted { store(loaded) }
@@ -997,7 +1062,7 @@ final class MailService: ObservableObject {
     }
 
     func fullMessage(_ ref: MailItemRef) async throws -> MailMessage {
-        try await perform("mail.message") { try await $0.mailMessage(ref) }
+        try await performInMailbox("mail.message") { try await $0.mailMessage(ref) }
     }
 
     /// A message whole for the reader: the text with the quoted history and every inline
@@ -1025,7 +1090,16 @@ final class MailService: ObservableObject {
     /// any size the server gives out works.
     func saveAttachment(_ info: MailAttachmentInfo, to destination: URL) async throws {
         let id = info.id
-        try await perform("mail.attachment") { try await $0.mailAttachmentFile(id: id, to: destination) }
+        let files = FileManager.default
+        let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                    appropriateFor: destination, create: true)
+        defer { try? files.removeItem(at: staging) }
+        let download = staging.appendingPathComponent(destination.lastPathComponent)
+        try await performInMailbox("mail.attachment") { try await $0.mailAttachmentFile(id: id, to: download) }
+        try Task.checkCancellation()
+        // No suspension between validating the mailbox and publishing the quarantined file.
+        try MailAttachmentFiles.quarantine(download)
+        try MailAttachmentPlacement.place(download, at: destination)
     }
 
     /// Inline images of a message by `ContentId`, for `cid:` references in its body. Images that
@@ -1049,7 +1123,7 @@ final class MailService: ObservableObject {
     func setRead(_ message: MailMessage, _ isRead: Bool) async throws -> MailMessage {
         let ref = message.ref
         let target = MailItemTarget(ref, kind: message.kind)
-        let newRef = try await perform("mail.setRead") { try await $0.mailUpdate([target], .isRead(isRead)) }.first ?? ref
+        let newRef = try await performInMailbox("mail.setRead") { try await $0.mailUpdate([target], .isRead(isRead)) }.first ?? ref
         let updated = message.with(ref: newRef, isRead: isRead)
         replaceInCache(updated)
         // The panel's row follows a message read in the panel or the window. `message` is the
@@ -1071,7 +1145,7 @@ final class MailService: ObservableObject {
     func setCategories(_ message: MailMessage, _ categories: [String]) async throws -> MailMessage {
         let ref = message.ref
         let target = MailItemTarget(ref, kind: message.kind)
-        let newRef = try await perform("mail.categories") { try await $0.mailUpdate([target], .categories(categories)) }.first ?? ref
+        let newRef = try await performInMailbox("mail.categories") { try await $0.mailUpdate([target], .categories(categories)) }.first ?? ref
         let updated = message.with(ref: newRef, categories: categories)
         replaceInCache(updated)
         changeGeneration += 1
@@ -1082,7 +1156,7 @@ final class MailService: ObservableObject {
     func setFlag(_ message: MailMessage, _ flagged: Bool) async throws -> MailMessage {
         let ref = message.ref
         let target = MailItemTarget(ref, kind: message.kind)
-        let newRef = try await perform("mail.flag") { try await $0.mailUpdate([target], .flag(flagged ? .flagged : .notFlagged)) }.first ?? ref
+        let newRef = try await performInMailbox("mail.flag") { try await $0.mailUpdate([target], .flag(flagged ? .flagged : .notFlagged)) }.first ?? ref
         let updated = message.with(ref: newRef, isFlagged: flagged)
         replaceInCache(updated)
         changeGeneration += 1
@@ -1092,7 +1166,7 @@ final class MailService: ObservableObject {
     /// Moves messages; "delete" is a move to Deleted Items. Ids change, so the cached thread goes.
     func move(_ messages: [MailMessage], to folder: MailFolderRef) async throws {
         let refs = messages.map(\.ref)
-        _ = try await perform("mail.move") { try await $0.mailMove(refs, to: folder) }
+        _ = try await performInMailbox("mail.move") { try await $0.mailMove(refs, to: folder) }
         let conversations = Set(messages.compactMap(\.conversationID))
         for conversationID in conversations { evict(conversationID) }
         for message in messages { evict(message.ref.id) }
@@ -1112,7 +1186,7 @@ final class MailService: ObservableObject {
         }
         guard !refs.isEmpty else { return }
         for chunk in refs.chunked(Self.bulkPageSize) {
-            _ = try await perform("mail.setRead") { try await $0.mailUpdate(chunk, .isRead(isRead)) }
+            _ = try await performInMailbox("mail.setRead") { try await $0.mailUpdate(chunk, .isRead(isRead)) }
         }
         evict(rows: conversations)
         if isRead { reduceUnreadLists(unreadLeaving(conversations)) }
@@ -1227,7 +1301,7 @@ final class MailService: ObservableObject {
         }
         let refs = newest
         guard !refs.isEmpty else { return }
-        _ = try await perform("mail.flag") { try await $0.mailUpdate(refs, .flag(flagged ? .flagged : .notFlagged)) }
+        _ = try await performInMailbox("mail.flag") { try await $0.mailUpdate(refs, .flag(flagged ? .flagged : .notFlagged)) }
         evict(rows: conversations)
         changeGeneration += 1
     }
@@ -1254,7 +1328,7 @@ final class MailService: ObservableObject {
         let refs = conversations.flatMap(\.itemRefs)
         guard !refs.isEmpty else { return }
         for chunk in refs.chunked(Self.bulkPageSize) {
-            _ = try await perform("mail.move") { try await $0.mailMove(chunk, to: folder) }
+            _ = try await performInMailbox("mail.move") { try await $0.mailMove(chunk, to: folder) }
         }
         evict(rows: conversations)
         reduceUnreadLists(unreadLeaving(conversations))
@@ -1273,7 +1347,7 @@ final class MailService: ObservableObject {
         var complete = true
         for chunk in moves.chunked(Self.bulkPageSize) {
             let refs = chunk.map(\.ref)
-            let moved = try await perform("mail.move") { try await $0.mailMove(refs, to: .distinguished(.deleteditems)) }
+            let moved = try await performInMailbox("mail.move") { try await $0.mailMove(refs, to: .distinguished(.deleteditems)) }
             if moved.count == chunk.count {
                 for (new, entry) in zip(moved, chunk) { restore[entry.source, default: []].append(new) }
             } else {
@@ -1290,7 +1364,7 @@ final class MailService: ObservableObject {
     func restore(_ deletion: MailDeletion) async throws {
         for (folder, refs) in deletion.restore {
             for chunk in refs.chunked(Self.bulkPageSize) {
-                _ = try await perform("mail.move") { try await $0.mailMove(chunk, to: folder) }
+                _ = try await performInMailbox("mail.move") { try await $0.mailMove(chunk, to: folder) }
             }
         }
         evict(rows: deletion.conversations)
@@ -1304,12 +1378,12 @@ final class MailService: ObservableObject {
         var marked = 0
         while marked < Self.markAllReadLimit {
             // Always the first page: what was just marked drops out of the unread view.
-            let page = try await perform("mail.markAllRead") {
+            let page = try await performInMailbox("mail.markAllRead") {
                 try await $0.mailItems(in: folder, cursor: .first, filter: .unread, count: Self.bulkPageSize)
             }
             let refs = page.items.filter { !$0.isRead }.map { MailItemTarget($0.ref, kind: $0.kind) }
             guard !refs.isEmpty else { break }
-            _ = try await perform("mail.markAllRead") { try await $0.mailUpdate(refs, .isRead(true)) }
+            _ = try await performInMailbox("mail.markAllRead") { try await $0.mailUpdate(refs, .isRead(true)) }
             marked += refs.count
             progress?(marked)
             if page.nextCursor == nil { break }
@@ -1452,7 +1526,7 @@ final class MailService: ObservableObject {
     }
 
     func search(_ query: MailSearchQuery, offset: Int, count: Int = OWAMailPayloads.pageSize) async throws -> MailSearchPage {
-        try await perform("mail.search") { try await $0.mailSearch(query, offset: offset, count: count) }
+        try await performInMailbox("mail.search") { try await $0.mailSearch(query, offset: offset, count: count) }
     }
 
     func endSearch() {
@@ -1467,32 +1541,48 @@ final class MailService: ObservableObject {
         var copy = outgoing
         copy.send = false
         let draft = copy
+        let generation = mailboxGeneration
         let result = try await perform("mail.draft") { try await $0.mailSend(draft) }
-        changeGeneration += 1
+        if generation == mailboxGeneration { changeGeneration += 1 }
         return result
     }
 
+    var otherMailboxMessage: String {
+        localization?.tr("mail.compose.otherMailbox") ?? "Switch back to the original mailbox to continue editing this draft."
+    }
+
+    func requireComposeAccount(_ owner: MailboxIdentity?) throws {
+        guard let owner, owner == mailbox else { throw MailError.blocked(otherMailboxMessage) }
+    }
+
     /// Step one of sending: a draft on the server, read back. Nothing is sent yet; the draft is
-    /// deleted again if it cannot be read.
+    /// deleted again if it cannot be read and the same mailbox is still active.
     func prepareSend(_ outgoing: MailOutgoing) async throws -> MailPreparedSend {
         var copy = outgoing
         copy.send = false
         let draft = copy
-        guard let ref = try await perform("mail.prepare", { try await $0.mailSend(draft) }) else {
+        guard let owner = mailbox else { throw MailError.notSupported }
+        let generation = mailboxGeneration
+        guard let ref = try await performInMailbox("mail.prepare", { try await $0.mailSend(draft) }) else {
             throw MailError.serverError("no draft id")
         }
         do {
-            let message = try await perform("mail.prepare.review") { try await $0.mailDraftForReview(ref) }
-            return try MailPreparedSend.make(draft: message, outgoing: outgoing)
+            let message = try await performInMailbox("mail.prepare.review") { try await $0.mailDraftForReview(ref) }
+            return try MailPreparedSend.make(draft: message, outgoing: outgoing, mailbox: owner)
         } catch {
-            try? await perform("mail.prepare.discard") { try await $0.mailDeleteDraft(ref) }
+            if generation == mailboxGeneration, mailbox == owner {
+                try? await perform("mail.prepare.discard") { try await $0.mailDeleteDraft(ref) }
+            }
             throw error
         }
     }
 
     /// Step two: sends the reviewed draft as it is.
     func sendPrepared(_ prepared: MailPreparedSend) async throws {
+        try requireComposeAccount(prepared.mailbox)
+        let generation = mailboxGeneration
         try await perform("mail.send") { try await $0.mailSendDraft(prepared.draft) }
+        guard generation == mailboxGeneration else { return }
         if let ref = prepared.outgoing.reference,
            let conversation = threadCache.first(where: { $0.value.messages.contains { $0.ref.id == ref.id } })?.key {
             evict(conversation)
@@ -1502,6 +1592,7 @@ final class MailService: ObservableObject {
 
     /// Drops a reviewed draft the user decided not to send.
     func discardPrepared(_ prepared: MailPreparedSend) async {
+        guard mailbox == prepared.mailbox else { return }
         try? await perform("mail.discard") { try await $0.mailDeleteDraft(prepared.draft) }
     }
 
@@ -1510,10 +1601,11 @@ final class MailService: ObservableObject {
     /// the mail window, the compose window and every inbox check.
     func resolveOwnAddress() async {
         guard ownAddress == nil, !isResolvingOwnAddress, isAvailable, !isBlocked, let account, let backend else { return }
+        let generation = mailboxGeneration
         isResolvingOwnAddress = true
-        defer { isResolvingOwnAddress = false }
+        defer { if generation == mailboxGeneration { isResolvingOwnAddress = false } }
         let address = await backend.ownMailAddress(accountID: account.id)
-        if self.account?.id == account.id { ownAddress = address }
+        if generation == mailboxGeneration, self.account?.id == account.id { ownAddress = address }
     }
 
     var ownDomain: String? {
@@ -1540,11 +1632,16 @@ final class MailService: ObservableObject {
 
     /// Address book suggestions for the compose window's recipient fields.
     func suggestRecipients(_ query: String) async -> [ResolvedAttendee] {
-        guard isAvailable, !isBlocked, let account, let backend, query.trimmingCharacters(in: .whitespaces).count >= 2 else { return [] }
+        guard isAvailable, !isBlocked, let account, let backend,
+              query.trimmingCharacters(in: .whitespaces).count >= 2,
+              let provider = backend.mailProvider(accountID: account.id) else { return [] }
+        let generation = mailboxGeneration
         do {
-            return try await backend.findMailPeople(query: query, accountID: account.id)
+            let people = try await backend.findMailPeople(query: query, accountID: account.id)
+            guard generation == mailboxGeneration, self.account?.id == account.id else { return [] }
+            return people
         } catch {
-            report(error, context: "mail.findPeople")
+            report(error, from: provider, context: "mail.findPeople")
             return []
         }
     }
@@ -1556,8 +1653,8 @@ final class MailService: ObservableObject {
     }
 
     /// Opens the conversation of one message, with that message unfolded and scrolled to.
-    func open(messageID: String) {
-        openRequest = MailOpenRequest(conversationID: "", messageID: messageID)
+    func open(messageID: String, folder: MailFolderRef? = nil) {
+        openRequest = MailOpenRequest(conversationID: "", folder: folder, messageID: messageID)
     }
 
     /// Opens the window with a notice instead of a conversation: a link it could not follow.
@@ -1565,17 +1662,42 @@ final class MailService: ObservableObject {
         openRequest = MailOpenRequest(conversationID: "", notice: notice)
     }
 
-    func compose(_ request: MailComposeRequest) {
-        composeRequest = request
+    var allowsReaderActions: Bool { PresentationPrivacy.current(in: defaults).permitsInteraction }
+
+    /// The single compose scene owns its draft in a StateObject keyed by request ID.
+    /// Bringing it forward must preserve that ID, including during an in-flight send.
+    func prepareBlankMessage() {
+        guard composeRequest == nil else { return }
+        compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: ""))
     }
 
-    func windowDidAppear() {
+    func compose(_ request: MailComposeRequest) {
+        guard composeRequest == nil else {
+            composeConflict = true
+            return
+        }
+        var bound = request
+        if bound.mailbox == nil { bound.mailbox = mailbox }
+        composeRequest = bound
+    }
+
+    /// An old window can disappear after its successor has opened.
+    func composeDidClose(requestID: UUID) {
+        guard composeRequest?.id == requestID else { return }
+        composeRequest = nil
+        composeConflict = false
+    }
+
+    func windowDidAppear(_ model: MailWindowModel) {
+        mailWindow = model
         isWindowOpen = true
         cacheClearTask?.cancel()
         cacheClearTask = nil
     }
 
-    func windowDidDisappear() {
+    func windowDidDisappear(_ model: MailWindowModel) {
+        guard mailWindow === model else { return }
+        mailWindow = nil
         isWindowOpen = false
         endSearch()
         scheduleCacheClear()
@@ -1666,6 +1788,17 @@ final class MailService: ObservableObject {
     }
 
     private func clearState() {
+        mailboxGeneration += 1
+        panelListGeneration += 1
+        isChecking = false
+        isResolvingOwnAddress = false
+        panelLoadsInFlight = 0
+        isLoadingMorePanelList = false
+        lastCountsRefresh = nil
+        seenUnreadIDs = nil
+        peopleUnread = []
+        unreadPageWasFull = false
+        openRequest = nil
         threadCache = [:]
         threadOrder = []
         wholeMessageCache = [:]

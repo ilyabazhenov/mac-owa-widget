@@ -12,8 +12,17 @@ final class CalendarServicePartialSyncTests: XCTestCase {
     private actor StubProvider: CalendarProvider {
         nonisolated let account: CalendarAccount
         private let events: [CalendarEvent]
-        private let error: Error?
+        private var error: Error?
+        func setFailure(_ error: Error?) { self.error = error }
         private(set) var fetchCallCount = 0
+        private var beforeReturn: (@MainActor @Sendable () -> Void)?
+        func beforeFetchReturns(_ hook: @escaping @MainActor @Sendable () -> Void) { beforeReturn = hook }
+        private(set) var searches = 0
+        func findPeople(query: String) async throws -> [ResolvedAttendee] {
+            searches += 1
+            if let error { throw error }
+            return []
+        }
 
         init(account: CalendarAccount, events: [CalendarEvent] = [], error: Error? = nil) {
             self.account = account
@@ -23,6 +32,9 @@ final class CalendarServicePartialSyncTests: XCTestCase {
 
         func fetchEvents(from start: Date, to end: Date) async throws -> [CalendarEvent] {
             fetchCallCount += 1
+            let hook = beforeReturn
+            beforeReturn = nil
+            await hook?()
             if let error { throw error }
             return events
         }
@@ -36,8 +48,8 @@ final class CalendarServicePartialSyncTests: XCTestCase {
 
         func load() -> EventCacheSnapshot? { nil }
 
-        func save(events: [CalendarEvent], rangeStart: Date, rangeEnd: Date) {
-            savedEvents = events
+        func save(_ snapshot: EventCacheSnapshot) {
+            savedEvents = snapshot.events
             saveCount += 1
         }
 
@@ -77,6 +89,44 @@ final class CalendarServicePartialSyncTests: XCTestCase {
             loadPersistedAccounts: false,
             startBackgroundTasks: false
         )
+    }
+
+    func testSyncFinishingAfterRemovalCannotRestoreTheAccount() async {
+        let old = account("Removed", type: .owa)
+        let id = old.id
+        let provider = StubProvider(account: old, events: [event(id: "old", accountID: id)])
+        let cache = RecordingEventCacheStore()
+        let service = makeService(providers: [provider], cache: cache)
+        service.replaceAccountsForTests([old])
+        await provider.beforeFetchReturns {
+            service.replaceAccountsForTests([])
+            service.discardCalendarData(for: id)
+        }
+        await service.performSyncForTests()
+        XCTAssertTrue(service.events.isEmpty)
+        XCTAssertNil(service.eventCoverage)
+        XCTAssertFalse(service.syncStatus.isSyncing)
+        XCTAssertEqual(cache.saveCount, 0)
+    }
+
+    func testDirectoryStopsAfterLoginTrustOrAuthenticationFailure() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SecureStore(directory: directory, keyProvider: InMemorySecureStoreKeyProvider())
+        for failure in [OWAError.authenticationFailed("rejected"),
+                        .untrustedCertificate(.init(host: "a.test", port: 443, fingerprint: "test", details: nil)),
+                        .loginHostApprovalRequired(.init(configuredHost: "a.test", loginHost: "b.test", redirectChain: []))] {
+            let provider = StubProvider(account: account("Exchange", type: .owa), error: failure)
+            let service = makeService(providers: [provider])
+            service.replaceAccountsForTests([provider.account])
+            let people = ColleaguePresenceService(store: WatchedColleaguesStore.makeStore(secureStore: store))
+            people.attach(service)
+            _ = try? await people.searchPeople(query: "al")
+            XCTAssertTrue(service.syncStatus.blocksSync)
+            _ = try? await people.searchPeople(query: "alex")
+            let count = await provider.searches
+            XCTAssertEqual(count, 1)
+        }
     }
 
     // MARK: - Retention
@@ -130,6 +180,72 @@ final class CalendarServicePartialSyncTests: XCTestCase {
         await service.performSyncForTests()
 
         XCTAssertTrue(service.syncStatus.isOfflineCached)
+    }
+
+    func testRetryAfterPartialFailureMustNotDeclareEmptyCalendarFree() async {
+        let local = account("Local", type: .eventKit)
+        let remote = account("Exchange", type: .owa)
+        let healthy = StubProvider(account: local, events: [])
+        let offline = StubProvider(account: remote, error: URLError(.timedOut))
+        let service = makeService(providers: [healthy, offline])
+        await service.performSyncForTests()
+        XCTAssertNotNil(service.eventCoverage)
+        XCTAssertFalse(service.calendarIsComplete)
+        await healthy.beforeFetchReturns {
+            XCTAssertTrue(service.syncStatus.isSyncing)
+            let agenda = DesktopAgenda(
+                events: service.events, now: Date(), calendar: AppTimeZone.calendar,
+                coverage: service.calendarIsComplete ? service.eventCoverage?.interval : nil,
+                mailEnabled: false, inboxUnread: nil
+            )
+            XCTAssertEqual(agenda.status, .unknown, "A retry has not repaired the missing Exchange data yet")
+        }
+        await service.performSyncForTests()
+        let attempts = await healthy.fetchCallCount
+        XCTAssertEqual(attempts, 2)
+        XCTAssertFalse(service.calendarIsComplete)
+    }
+
+    func testHealthyRefreshKeepsAvailabilityButOnlyFullRecoveryRestoresIt() async {
+        let local = StubProvider(account: account("Local", type: .eventKit))
+        let remote = StubProvider(account: account("Exchange", type: .owa))
+        let service = makeService(providers: [local, remote])
+        service.replaceAccountsForTests([local.account, remote.account])
+
+        await service.performSyncForTests()
+        XCTAssertTrue(service.calendarIsComplete)
+        await remote.beforeFetchReturns {
+            XCTAssertTrue(service.syncStatus.isSyncing)
+            XCTAssertTrue(service.calendarIsComplete)
+        }
+        await service.performSyncForTests()
+        await service.performSyncForTests(limitedTo: [.eventKit])
+        XCTAssertTrue(service.calendarIsComplete)
+
+        await remote.setFailure(URLError(.timedOut))
+        await service.performSyncForTests()
+        XCTAssertFalse(service.calendarIsComplete)
+        await service.performSyncForTests(limitedTo: [.eventKit])
+        XCTAssertFalse(service.calendarIsComplete)
+        await remote.setFailure(nil)
+        await remote.beforeFetchReturns { XCTAssertFalse(service.calendarIsComplete) }
+        await service.performSyncForTests()
+        XCTAssertTrue(service.calendarIsComplete)
+    }
+
+    func testLocalOnlyRefreshAndMissingProviderCannotEstablishFullCoverage() async {
+        let local = StubProvider(account: account("Local", type: .eventKit))
+        let service = makeService(providers: [local])
+        service.replaceAccountsForTests([local.account])
+        await service.performSyncForTests(limitedTo: [.eventKit])
+        XCTAssertNotNil(service.eventCoverage)
+        XCTAssertFalse(service.calendarIsComplete)
+        await service.performSyncForTests()
+        XCTAssertTrue(service.calendarIsComplete)
+        service.replaceAccountsForTests([local.account, account("Missing", type: .owa)])
+        XCTAssertFalse(service.calendarIsComplete)
+        await service.performSyncForTests()
+        XCTAssertFalse(service.calendarIsComplete)
     }
 
     /// Mail stops its background requests only for a connection failure (no VPN), not for an

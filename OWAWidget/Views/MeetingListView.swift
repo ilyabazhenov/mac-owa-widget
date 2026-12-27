@@ -39,9 +39,13 @@ struct MeetingListView: View {
     var emptyMessage: String? = nil
     /// The calendar has not arrived yet: the empty message gets a spinner.
     var isLoading = false
+    var isSyncing = false
+    /// The separate floating timeline must not jump every time the menu bar calendar opens.
+    var followsPopover = true
+    @AppStorage(TimelineFocus.key) private var focusMode = TimelineFocus.defaultMode
     @EnvironmentObject private var localization: LocalizationService
     /// Bumped by every autoscroll request, so a stale retry from an earlier one stands down.
-    @State private var autoScrollGeneration = 0
+    @State private var opening = TimelineOpening()
     /// Height of the scrolled area, so the autoscroll knows which hours of another day show.
     @State private var viewportHeight: CGFloat = 0
 
@@ -74,6 +78,7 @@ struct MeetingListView: View {
                         }
                     }
                 }
+                .background(TimelineScrollObserver { opening.userScrolled() })
             }
             .accessibilityElement(children: .contain)
             .background {
@@ -110,7 +115,19 @@ struct MeetingListView: View {
             // The popover's view tree outlives a close, and `onAppear` does not reliably fire on
             // reopen: without this the timeline shows wherever it was left hours ago.
             .onReceive(NotificationCenter.default.publisher(for: .owaPopoverDidOpen)) { _ in
-                scrollToCurrentSlot(proxy: proxy, reason: "popover-open")
+                if followsPopover { scrollToCurrentSlot(proxy: proxy, reason: "popover-open") }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .owaFloatingCalendarDidOpen)) { _ in
+                if !followsPopover { scrollToCurrentSlot(proxy: proxy, reason: "floating-open") }
+            }
+            .onChange(of: focusMode) { _ in
+                scrollToCurrentSlot(proxy: proxy, reason: "focus-setting")
+            }
+            .onChange(of: sections.first?.timedEvents) { _ in
+                correctOpeningFocus(proxy)
+            }
+            .onChange(of: isSyncing) { syncing in
+                if !syncing { correctOpeningFocus(proxy) }
             }
             .onChange(of: sections.first?.date) { _ in
                 scrollToCurrentSlot(proxy: proxy, reason: "day-change")
@@ -283,14 +300,24 @@ struct MeetingListView: View {
     /// slides in (0.22 s) — and the list then stays at midnight. The late repeat lands after both.
     private static let autoScrollDelays: [UInt64] = [0, 300_000_000]
 
+    private func correctOpeningFocus(_ proxy: ScrollViewProxy) {
+        guard opening.refreshed(isSyncing: isSyncing) else { return }
+        applyFocus(proxy: proxy, reason: "meetings-loaded")
+    }
+
     private func scrollToCurrentSlot(proxy: ScrollViewProxy, reason: String) {
+        let isToday = sections.first.map { AppTimeZone.calendar.isDateInToday($0.date) } ?? true
+        opening.begin(focusMode, isToday: isToday)
+        applyFocus(proxy: proxy, reason: reason)
+    }
+
+    private func applyFocus(proxy: ScrollViewProxy, reason: String) {
         guard let section = sections.first else { return }
-        autoScrollGeneration += 1
-        let generation = autoScrollGeneration
+        let generation = opening.generation
         for delay in Self.autoScrollDelays {
             Task { @MainActor in
                 if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
-                guard generation == autoScrollGeneration else { return }
+                guard generation == opening.generation else { return }
                 // Worked out on each attempt, not once up front: a day paged in builds a fresh
                 // list whose height is not measured yet at the first attempt, and only the late
                 // one can tell whether the day's meetings are in view.
@@ -301,9 +328,13 @@ struct MeetingListView: View {
                     now: now,
                     calendar: calendar,
                     events: section.timedEvents,
-                    visibleMinutes: viewportHeight > 0 ? Int(viewportHeight / timelinePointsPerMinute) : nil
+                    visibleMinutes: viewportHeight > 0 ? Int(viewportHeight / timelinePointsPerMinute) : nil,
+                    mode: focusMode
                 ) else { return }
                 if delay == Self.autoScrollDelays.last {
+                    #if DEBUG
+                    DebugTextLog.append("Timeline focus=\(focusMode.rawValue) trigger=\(reason)", to: "desktop.log")
+                    #endif
                     DiagnosticLog.event(Self.autoScrollDiagnostic(reason: reason, now: now, slotStart: slotStart, calendar: calendar))
                 }
                 // Deliberately not animated. This runs as the list appears, so there is no
@@ -324,5 +355,38 @@ struct MeetingListView: View {
         f.dateFormat = "yyyy-MM-dd HH:mm"
         return "Timeline autoscroll reason=\(reason) display=\(calendar.timeZone.identifier) "
             + "system=\(TimeZone.current.identifier) now=\(f.string(from: now)) anchor=\(f.string(from: slotStart))"
+    }
+}
+
+/// Listen only to live gestures on this timeline. Programmatic scrollTo calls
+/// and scrolling another calendar must not cancel the opening correction.
+private struct TimelineScrollObserver: NSViewRepresentable {
+    let onStart: () -> Void
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe(frame: .zero)
+        view.onStart = onStart
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) { view.onStart = onStart }
+
+    final class Probe: NSView {
+        var onStart: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: nil)
+            if window != nil {
+                center.addObserver(self, selector: #selector(started(_:)),
+                                   name: NSScrollView.willStartLiveScrollNotification, object: nil)
+            }
+        }
+
+        @objc private func started(_ note: Notification) {
+            guard let scroll = note.object as? NSScrollView, scroll === enclosingScrollView else { return }
+            onStart?()
+        }
     }
 }

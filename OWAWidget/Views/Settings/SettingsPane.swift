@@ -69,7 +69,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
                 "preferences.timezone.section", "preferences.timezone.picker", "preferences.timezone.hint",
                 "preferences.shortcuts.section", "preferences.shortcuts.joinMeeting",
                 "preferences.shortcuts.createMeeting", "preferences.shortcuts.openMail",
-                "preferences.shortcuts.always.hint",
+                "palette.title", "preferences.shortcuts.always.hint",
                 "preferences.updates.section", "preferences.updates.toggle", "preferences.updates.hint",
                 "preferences.updates.checkNow",
             ]
@@ -83,7 +83,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
                 "preferences.menubar.display.countdown", "preferences.menubar.display.status",
                 "preferences.menubar.display.smart", "preferences.menubar.counters.hint",
                 "preferences.popover.section", "preferences.popover.size",
-                "preferences.timeline.dimPastMeetings",
+                "preferences.timeline.dimPastMeetings", "timeline.focus",
+                "desktop.section", "desktop.show", "desktop.meetings", "desktop.availability", "desktop.mail",
             ]
         case .reminders:
             [

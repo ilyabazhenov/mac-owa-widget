@@ -87,13 +87,17 @@ enum MailOWALink {
 /// checks anything executable before it runs.
 enum MailAttachmentFiles {
     static func markQuarantined(_ url: URL) {
+        try? quarantine(url)
+    }
+
+    static func quarantine(_ url: URL) throws {
         var values = URLResourceValues()
         values.quarantineProperties = [
             kLSQuarantineAgentNameKey as String: "OWA Widget",
             kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
         ]
         var target = url
-        try? target.setResourceValues(values)
+        try target.setResourceValues(values)
     }
 
     /// A private folder for Quick Look copies, emptied when the mail window closes.
@@ -257,7 +261,14 @@ final class MailQuickLook: NSObject, QLPreviewPanelDataSource {
     static let shared = MailQuickLook()
     private var url: URL?
 
+    func dismissForPresentation() {
+        guard url != nil, let panel = QLPreviewPanel.shared(), panel.dataSource === self else { return }
+        panel.orderOut(nil)
+        url = nil
+    }
+
     func show(_ url: URL) {
+        guard !PresentationPrivacy.current().enabled else { return }
         self.url = url
         guard let panel = QLPreviewPanel.shared() else { return }
         panel.dataSource = self
@@ -502,12 +513,14 @@ final class MailWindowModel: ObservableObject {
     /// changes it has accepted so far and its latest change key.
     private var messageConfirmed: [String: MailMessage] = [:]
 
+    let mailbox: MailboxIdentity?
     let service: MailService
     private var markReadTask: Task<Void, Never>?
     private var listGeneration = 0
 
     init(service: MailService, defaults: UserDefaults = .standard) {
         self.service = service
+        mailbox = service.mailbox
         self.defaults = defaults
         expandedFolderIDs = Set(defaults.stringArray(forKey: Self.expandedFoldersKey) ?? [])
         settingsObserver = service.$settings
@@ -530,6 +543,15 @@ final class MailWindowModel: ObservableObject {
         staleList = nil
         activeSearch?.asMessages = !byConversation
         Task { await reloadList() }
+    }
+
+    /// During a folder transition the old rows can still be visible under a new selection.
+    var paletteRows: [PaletteRow] {
+        guard listShowsFolderPage || isSearching else { return [] }
+        return conversations.map { row in
+            let folder = isSearching ? row.parentFolderID.map(MailFolderRef.id) ?? selectedFolder : selectedFolder
+            return PaletteRow.mail(row, folder: folder)
+        }
     }
 
     var isSearching: Bool { activeSearch != nil }
@@ -781,11 +803,13 @@ final class MailWindowModel: ObservableObject {
     }
 
     func selectAllVisible() {
+        guard service.allowsReaderActions else { return }
         selectedIDs = Set(orderedVisibleIDs)
     }
 
     /// ↑/↓: opens the previous or next conversation in list order.
     func moveFocus(by step: Int) {
+        guard service.allowsReaderActions else { return }
         let order = orderedVisibleIDs
         guard !order.isEmpty else { return }
         let index = selectedConversationID.flatMap { order.firstIndex(of: $0) } ?? (step > 0 ? -1 : order.count)
@@ -857,6 +881,7 @@ final class MailWindowModel: ObservableObject {
 
     /// Moves conversations to Deleted Items and offers Undo under the list.
     func delete(_ targets: [MailConversationSummary]) async {
+        guard service.allowsReaderActions else { return }
         let ids = Set(targets.map(\.id))
         let positions = Dictionary(
             conversations.enumerated().filter { ids.contains($0.element.id) }.map { ($0.element.id, $0.offset) },
@@ -1133,18 +1158,28 @@ final class MailWindowModel: ObservableObject {
         }
     }
 
+    func cancelPendingRead() {
+        markReadTask?.cancel()
+        markReadTask = nil
+    }
+
     /// Marks the unread messages of the open thread as read once it has been open long enough.
     /// Only the wait is cancellable: a request already sent is left to finish, or the cancelled
     /// request would come back as an error and the message stay unread on the server.
     private func scheduleMarkRead(_ thread: MailThread) {
+        guard service.allowsReaderActions, let owner = service.account?.id else { return }
         guard let delay = service.settings.markReadPolicy.delay else { return }
         let unread = thread.messages.filter { !$0.isRead && !$0.isDraft }
         guard !unread.isEmpty else { return }
         markReadTask = Task { @MainActor [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            guard !Task.isCancelled, let self, self.selectedConversationID == thread.id else { return }
+            guard !Task.isCancelled, let self, self.service.account?.id == owner, self.service.allowsReaderActions,
+                  self.selectedConversationID == thread.id else { return }
             Task { @MainActor [weak self] in
-                for message in unread { await self?.setRead(message, true) }
+                for message in unread {
+                    guard let self, self.service.account?.id == owner, self.service.allowsReaderActions else { return }
+                    await self.setRead(message, true)
+                }
             }
         }
     }
@@ -1486,7 +1521,6 @@ final class MailWindowModel: ObservableObject {
         await whilePending(.attachment(attachment.id)) {
             do {
                 try await service.saveAttachment(attachment, to: url)
-                MailAttachmentFiles.markQuarantined(url)
             } catch {
                 show(error)
             }

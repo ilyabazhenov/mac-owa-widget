@@ -217,7 +217,7 @@ enum MCPFloatingPanel {
             panel.sharingType = .none
         }
 
-        let hosting = ConfirmationFirstMouseHostingView(rootView: view)
+        let hosting = ConfirmationFirstMouseHostingView(rootView: view.presentationShield())
         hosting.firstClickActs = firstClickActs
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor

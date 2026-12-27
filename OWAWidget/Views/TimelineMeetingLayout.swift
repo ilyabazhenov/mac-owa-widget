@@ -39,6 +39,40 @@ struct TimelineCardFrame: Sendable, Hashable {
     var centerY: Double { yOffset + height / 2 }
 }
 
+enum TimelineFocus: String, CaseIterable, Sendable {
+    case currentHour, currentHalfHour, nextMeeting, twoHoursEarlier
+
+    static let key = "timelineOpeningFocus"
+    static let defaultMode: Self = .currentHour
+
+    var localizationKey: String { "timeline.focus." + rawValue }
+}
+
+/// One automatic correction after cached events are replaced. Live scrolling
+/// always hands control to the user, including during delayed layout retries.
+struct TimelineOpening: Equatable {
+    private(set) var generation = 0
+    private(set) var awaitsRefresh = false
+
+    mutating func begin(_ mode: TimelineFocus, isToday: Bool = true) {
+        generation += 1
+        // On other days even clock-based modes can reveal an offscreen meeting.
+        awaitsRefresh = mode == .nextMeeting || !isToday
+    }
+
+    mutating func userScrolled() {
+        generation += 1
+        awaitsRefresh = false
+    }
+
+    mutating func refreshed(isSyncing: Bool) -> Bool {
+        guard awaitsRefresh, !isSyncing else { return false }
+        awaitsRefresh = false
+        generation += 1
+        return true
+    }
+}
+
 enum TimelineMeetingLayout {
     private static let slotDurationMinutes = 30
 
@@ -67,7 +101,10 @@ enum TimelineMeetingLayout {
 
         guard
             let sectionStart = calendar.date(byAdding: .hour, value: slotBounds.start, to: dayStart),
-            let sectionEnd = calendar.date(byAdding: .hour, value: slotBounds.end, to: dayStart),
+            // The final hour of a 25-hour day must have a target for late meetings.
+            let sectionEnd = slotBounds.end == 24
+                ? calendar.date(byAdding: .day, value: 1, to: dayStart)
+                : calendar.date(byAdding: .hour, value: slotBounds.end, to: dayStart),
             sectionStart < sectionEnd
         else {
             return []
@@ -174,45 +211,65 @@ enum TimelineMeetingLayout {
         )
     }
 
-    /// Start of the slot the timeline scrolls to: two hours before the current clock time, so the
-    /// current moment sits lower on screen with context above it.
-    ///
-    /// Computed for whichever day is on screen, not only for today. Paging rebuilds the list, so
-    /// any other day would otherwise open at midnight: look at today around 9am, swipe to
-    /// tomorrow, and the timeline drops to the small hours instead of staying where the eye was.
-    /// Anchoring every day at the same clock position keeps the grid still under a swipe.
-    ///
-    /// Except when that position shows none of another day's meetings: paging to Sunday at 20:00
-    /// opened it at 18:00 above an empty evening, and its only meeting at 16:00 stayed out of
-    /// sight, so the day read as free. Then the timeline goes to the day's first meeting, half an
-    /// hour above it. `visibleMinutes` is the height of the list in minutes of the grid; without
-    /// it the clock position is kept. Today always keeps it: there the clock is what matters.
+    /// Snap to a real row of the selected day. On a repeated hour the two rows have
+    /// different absolute dates, even though their local clock labels are identical.
     static func scrollAnchorSlotStart(
         sectionDate: Date,
         now: Date,
         calendar: Calendar,
         events: [CalendarEvent] = [],
-        visibleMinutes: Int? = nil
+        visibleMinutes: Int? = nil,
+        mode: TimelineFocus = .defaultMode
     ) -> Date? {
-        let dayStart = calendar.startOfDay(for: sectionDate)
-        let nowMinutes = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
-        // Clamped, not wrapped: two hours before 00:30 is yesterday evening, and projecting that
-        // clock time onto this day would land the user at the bottom of it.
-        var anchorMinutes = max(0, nowMinutes - 120)
-
-        if let visibleMinutes, visibleMinutes > 0, !calendar.isDate(sectionDate, inSameDayAs: now),
-           let firstMeetingMinutes = firstMeetingMinutes(
-               events: events, dayStart: dayStart, calendar: calendar,
-               // A card peeking in under the bottom edge is not "in view": the last slot is left out.
-               ifNoneOverlaps: anchorMinutes..<(anchorMinutes + max(slotDurationMinutes, visibleMinutes - slotDurationMinutes))
-           ) {
-            anchorMinutes = max(0, firstMeetingMinutes - slotDurationMinutes)
+        guard let day = calendar.dateInterval(of: .day, for: sectionDate) else { return nil }
+        let today = calendar.isDate(sectionDate, inSameDayAs: now)
+        let clock: Date
+        if today {
+            clock = now
+        } else {
+            clock = calendar.date(bySettingHour: calendar.component(.hour, from: now),
+                                  minute: calendar.component(.minute, from: now), second: 0,
+                                  of: day.start, matchingPolicy: .nextTime) ?? day.start
         }
-        let snappedMinutes = (anchorMinutes / slotDurationMinutes) * slotDurationMinutes
-
-        // Built by adding minutes to the day's start, exactly the way `makeHourSlots` builds the
-        // slots, so the start still matches one of them on a day that gains or loses an hour to DST.
-        return calendar.date(byAdding: .minute, value: snappedMinutes, to: dayStart)
+        let elapsed = max(0, Int(clock.timeIntervalSince(day.start) / 60))
+        var minutes: Int
+        switch mode {
+        case .currentHour:
+            // Find the first real row of this local hour. A spring transition
+            // can skip only the first 30 minutes. On a repeated hour the second
+            // occurrence must keep its own absolute row.
+            let nominal = elapsed - calendar.component(.minute, from: clock)
+            let start = day.start.addingTimeInterval(Double(nominal) * 60)
+            let sameHour = calendar.component(.hour, from: start) == calendar.component(.hour, from: clock)
+            let zone = calendar.timeZone
+            let sameOffset = zone.secondsFromGMT(for: start) == zone.secondsFromGMT(for: clock)
+            minutes = sameHour && sameOffset ? nominal : elapsed
+        case .currentHalfHour:
+            minutes = elapsed
+        case .nextMeeting:
+            // A meeting in progress stays in view, even if it began yesterday.
+            // On a different day start with that day's first valid meeting.
+            let lower = today ? now : day.start
+            let candidate = events.lazy.filter {
+                MeetingConflicts.occupiesTime($0) && $0.startDate < day.end && $0.endDate > lower
+            }.map { max(lower, $0.startDate) }.min()
+            minutes = candidate.map { Int($0.timeIntervalSince(day.start) / 60) } ?? elapsed
+        case .twoHoursEarlier:
+            minutes = max(0, elapsed - 120)
+        }
+        // Paging to an empty-looking evening must not hide an entire day's
+        // meetings. Keep the chosen clock position whenever a meeting fits.
+        let row = max(0, minutes) / slotDurationMinutes * slotDurationMinutes
+        if mode != .nextMeeting, !today, let visibleMinutes, visibleMinutes > 0,
+           let first = firstMeetingMinutes(
+               events: events, dayStart: day.start, calendar: calendar,
+               ifNoneOverlaps: row..<(row + max(slotDurationMinutes, visibleMinutes - slotDurationMinutes))
+           ) {
+            minutes = max(0, first - slotDurationMinutes)
+        }
+        let lastMinute = max(0, Int(day.duration / 60) - 1)
+        let snapped = min(lastMinute, max(0, minutes)) / slotDurationMinutes * slotDurationMinutes
+        return calendar.date(byAdding: .minute, value: snapped, to: day.start)
     }
 
     /// Minutes from the day's start to its earliest meeting, or `nil` when the day has none or

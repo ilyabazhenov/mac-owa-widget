@@ -1,4 +1,6 @@
+import Combine
 import KeyboardShortcuts
+import UserNotifications
 import SwiftUI
 
 struct MenuBarLabelView: View {
@@ -6,6 +8,14 @@ struct MenuBarLabelView: View {
     @EnvironmentObject private var mail: MailService
     @EnvironmentObject private var localization: LocalizationService
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(PresentationPrivacy.key) private var presenting = false
+    @EnvironmentObject private var colleagues: ColleaguePresenceService
+    @StateObject private var palette = CommandPalette()
+    @StateObject private var floatingCalendar = FloatingCalendarPanel()
+    @AppStorage(FloatingCalendarPanel.enabledKey) private var floatingEnabled = false
+    @StateObject private var desktop = DesktopAgendaPanel()
+    @AppStorage(DesktopAgendaPanel.enabledKey) private var desktopEnabled = false
+    @AppStorage(DesktopSections.key) private var desktopMask = DesktopSections.all.rawValue
     @State private var pulseOpacity: Double = 1.0
     /// What the label showed when the clock last looked. The clock ticks every second, but every
     /// formatter here counts whole minutes: redrawing the status item each second re-rendered the
@@ -48,6 +58,13 @@ struct MenuBarLabelView: View {
         .opacity(pulseOpacity)
         // Built when the menu opens, not on every redraw of the label.
         .background(MenuBarRightClickHandler(makeMenu: buildContextMenu))
+        .onChange(of: presenting) { enabled in
+            if enabled { protectPresentation() }
+            updateDesktop()
+        }
+        .onChange(of: desktopEnabled) { _ in updateDesktopPanel() }
+        .onChange(of: desktopMask) { _ in updateDesktopPanel() }
+        .onChange(of: floatingEnabled) { _ in updateFloatingCalendar() }
         .onReceive(ticker) { date in
             let current = presentation(at: date)
             if current != shown { shown = current }
@@ -75,10 +92,15 @@ struct MenuBarLabelView: View {
             openWindow(id: "mail")
         }
         .onAppear {
+            if presenting { protectPresentation() }
+            updateDesktop()
             logAppearance()
             PopoverPrewarmer.scheduleAfterLaunch()
             KeyboardShortcuts.onKeyUp(for: .createMeeting) {
                 NotificationCenter.default.post(name: .openCreateMeetingShortcut, object: nil)
+            }
+            KeyboardShortcuts.onKeyUp(for: .commandPalette) {
+                NotificationCenter.default.post(name: .toggleCommandPalette, object: nil)
             }
             KeyboardShortcuts.onKeyUp(for: .openMail) {
                 NotificationCenter.default.post(name: .openMailShortcut, object: nil)
@@ -90,6 +112,20 @@ struct MenuBarLabelView: View {
             guard service.supportsMeetingCreation else { return }
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "create-meeting")
+        }
+        .onReceive(mail.$composeConflict) { conflict in
+            guard conflict, !presenting else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "mail-compose")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openBlankMessage)) { _ in
+            guard mail.isAvailable, !presenting else { return }
+            mail.prepareBlankMessage()
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "mail-compose")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .toggleCommandPalette)) { _ in
+            togglePalette()
         }
         .onReceive(NotificationCenter.default.publisher(for: .openMailShortcut)) { _ in
             // Registered regardless too: with mail off the key just does nothing.
@@ -103,8 +139,60 @@ struct MenuBarLabelView: View {
         openWindow(id: "mail")
     }
 
+    private func togglePalette() {
+        palette.toggle(calendar: service, mail: mail, people: colleagues, localization: localization)
+    }
+
+    private func protectPresentation() {
+        palette.close()
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.removeAllPendingNotificationRequests()
+        MailQuickLook.shared.dismissForPresentation()
+        for window in NSApp.windows where window.delegate is MCPAttachmentPreviewWindow {
+            window.close()
+        }
+        #if DEBUG
+        DebugTextLog.append("Presentation mode enabled", to: "desktop.log")
+        #endif
+    }
+
+    private func updateDesktop() {
+        updateFloatingCalendar()
+        updateDesktopPanel()
+    }
+
+    private func updateDesktopPanel() {
+        desktop.update(enabled: desktopEnabled && !presenting, sections: .restored(desktopMask),
+                       calendar: service, mail: mail, localization: localization)
+    }
+
+    private func updateFloatingCalendar() {
+        floatingCalendar.update(enabled: floatingEnabled && !presenting, calendar: service, localization: localization)
+    }
+
     private func buildContextMenu() -> NSMenu {
         let menu = NSMenu()
+        if !presenting {
+            let item = ClosureMenuItem(title: localization.tr("palette.title") + "…") { togglePalette() }
+            menu.addItem(item)
+        }
+        let privacy = ClosureMenuItem(title: localization.tr("privacy.mode")) {
+            presenting.toggle()
+        }
+        privacy.state = presenting ? .on : .off
+        menu.addItem(privacy)
+        let desktopItem = ClosureMenuItem(title: localization.tr("desktop.show")) {
+            desktopEnabled.toggle()
+        }
+        desktopItem.state = desktopEnabled ? .on : .off
+        menu.addItem(desktopItem)
+        let floatingItem = ClosureMenuItem(title: localization.tr("floating.show")) {
+            floatingEnabled.toggle()
+        }
+        floatingItem.state = floatingEnabled ? .on : .off
+        menu.addItem(floatingItem)
+        menu.addItem(.separator())
 
         if service.supportsMeetingCreation {
             menu.addItem(ClosureMenuItem(title: localization.tr("menu.new.meeting")) {
@@ -121,7 +209,7 @@ struct MenuBarLabelView: View {
                 openMailWindow()
             })
             menu.addItem(ClosureMenuItem(title: localization.tr("mail.compose.title.new")) {
-                mail.compose(MailComposeRequest(kind: .new, original: nil, to: [], cc: [], subject: "", body: ""))
+                mail.prepareBlankMessage()
                 NSApp.activate(ignoringOtherApps: true)
                 openWindow(id: "mail-compose")
             })
@@ -165,6 +253,9 @@ struct MenuBarLabelView: View {
     /// The label as it should look at `now`. The smart-mode presentation is computed once and
     /// icon, label, pulse and tooltip all derive from it.
     private func presentation(at now: Date) -> Presentation {
+        if presenting {
+            return Presentation(icon: "eye.slash.fill", label: nil, pulse: false, help: localization.tr("privacy.mode"))
+        }
         let smart = smart(at: now)
         let pendingInvitations = service.menuBarInvitationCount
         let unreadMail = mail.menuBarUnreadCount
