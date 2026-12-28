@@ -424,3 +424,152 @@ final class MCPChangesTests: XCTestCase {
         XCTAssertTrue(push { $0.serverEnabled = false }.isEmpty)
     }
 }
+
+extension MCPChangesTests {
+    func testSubscriptionFilters() throws {
+        let filter = try MCPChangeFilter(["events": ["reply"], "recipient": "cc", "domains": ["Example.Com"],
+                                          "senders": ["Grace Miller"], "thread_ids": ["abcd"], "keywords": ["SUBJ"], "has_attachments": false])
+        let sender = MailAddress(name: "Grace Miller", email: "g@example.com")
+        let me = MailAddress(name: "User", email: "ME@example.com")
+        XCTAssertTrue(filter.matchesAddress(sender, to: [], cc: [me], own: "me@example.com"))
+        XCTAssertFalse(filter.matchesAddress(sender, to: [me], cc: [], own: "me@example.com"))
+        XCTAssertFalse(filter.matchesAddress(MailAddress(name: "Grace Miller", email: "g@badexample.com"), to: [], cc: [me], own: "me@example.com"))
+        let row = conversation("x", minutes: 0)
+        let update = MCPMailChange(kind: .updated, accountID: account.id, conversation: row, fields: ["new_message"])
+        XCTAssertTrue(filter.matchesMail(update, thread: "abcd"))
+        XCTAssertFalse(filter.matchesMail(update, thread: "other"))
+        XCTAssertFalse(filter.matchesMail(.init(kind: .updated, accountID: account.id, conversation: row, fields: ["read"]), thread: "abcd"))
+        XCTAssertThrowsError(try MCPChangeFilter(["events": ["calendar"], "recipient": "cc"]))
+        XCTAssertThrowsError(try MCPChangeFilter(["events": ["unknown"]]))
+        let conflict = try MCPChangeFilter(["events": ["conflict"]])
+        let moved = MCPCalendarChange(kind: .updated, event: event("x", hours: 2), fields: ["time"])
+        XCTAssertTrue(conflict.matchesCalendar(moved, json: ["conflicts": [["title": "other"]]]))
+        XCTAssertFalse(conflict.matchesCalendar(moved, json: ["conflicts": []]))
+        XCTAssertTrue(try MCPChangeFilter(["events": ["rescheduled"]]).matchesCalendar(moved, json: [:]))
+    }
+
+    func testListenerWaitReplayIsolationAndCancellation() async throws {
+        let service = makeService(InboxProvider(account: account))
+        let tools = MCPChangeTools(calendarService: service, calendarTools: MCPCalendarTools(calendarService: service),
+                                   mailTools: nil, watcher: nil, isEnabled: { true })
+        let denied = await tools.subscription("subscribe", ["events": ["mail"]], owner: "a") { .notAllowed }
+        XCTAssertEqual(denied.errorCode, .mailNotAllowed)
+        let start = await tools.subscription("subscribe", ["events": ["invitation"], "keywords": ["review"]], owner: "a") { .notAllowed }
+        let args: [String: JSONValue] = ["subscription_id": try XCTUnwrap(start.structured?["subscription_id"]),
+                                          "since_cursor": try XCTUnwrap(start.structured?["cursor"]), "timeout_seconds": 3]
+        let other = await tools.subscription("get_changes", args, owner: "b") { .notAllowed }
+        XCTAssertEqual(other.errorCode, .invalidArgument)
+        let pending = Task { await tools.subscription("wait_for_changes", args, owner: "a") { .notAllowed } }
+        try await Task.sleep(for: .milliseconds(50))
+        service.changeFeed.append([.calendar(.init(kind: .created, event: event("1", hours: 1))),
+                                   .calendar(.init(kind: .created, event: event("2", hours: 3, title: "Review", response: .notResponded)))])
+        let result = await pending.value
+        XCTAssertEqual(result.structured?["changes"]?.arrayValue?.count, 1)
+        let replay = await tools.subscription("get_changes", args, owner: "a") { .notAllowed }
+        XCTAssertEqual(result.structured?["changes"], replay.structured?["changes"])
+        var next = args
+        next["since_cursor"] = result.structured?["cursor"]
+        let waiting = Task { await tools.subscription("wait_for_changes", next, owner: "a") { .notAllowed } }
+        try await Task.sleep(for: .milliseconds(50))
+        let stopped = await tools.subscription("unsubscribe", args, owner: "a") { .notAllowed }
+        XCTAssertFalse(stopped.isError)
+        let cancelled = await waiting.value
+        XCTAssertEqual(cancelled.errorCode, .cancelled)
+
+        let another = await tools.subscription("subscribe", ["events": ["calendar"]], owner: "a") { .notAllowed }
+        let timed = await tools.subscription("wait_for_changes", [
+            "subscription_id": try XCTUnwrap(another.structured?["subscription_id"]),
+            "since_cursor": try XCTUnwrap(another.structured?["cursor"]), "timeout_seconds": 1
+        ], owner: "a") { .notAllowed }
+        XCTAssertEqual(timed.structured?["changes"], [])
+    }
+
+    func testInboxSubscriptionAndAccessRevocation() async throws {
+        let provider = InboxProvider(account: account)
+        let service = makeService(provider)
+        let accessGuard = MCPAccessGuard(calendarService: service)
+        let watcher = MCPInboxWatcher(calendarService: service, accessGuard: accessGuard, feed: service.changeFeed, runsLoop: false)
+        let tools = MCPChangeTools(calendarService: service, calendarTools: MCPCalendarTools(calendarService: service),
+                                   mailTools: MCPMailTools(calendarService: service, accessGuard: accessGuard, isEnabled: { true }),
+                                   watcher: watcher, isEnabled: { true })
+        service.changeFeed.markMailBaseline(account.id)
+        let start = await tools.subscription("subscribe", ["events": ["mail"], "keywords": ["match"]], owner: "a") { .allowed }
+        let args: [String: JSONValue] = ["subscription_id": try XCTUnwrap(start.structured?["subscription_id"]),
+                                          "since_cursor": try XCTUnwrap(start.structured?["cursor"])]
+        service.changeFeed.append([.mail(.init(kind: .added, accountID: account.id, conversation: conversation("match", minutes: 1))),
+                                   .mail(.init(kind: .added, accountID: account.id, conversation: conversation("skip", minutes: 2)))])
+        let result = await tools.subscription("get_changes", args, owner: "a") { .allowed }
+        XCTAssertEqual(result.structured?["changes"]?.arrayValue?.count, 1)
+        let addresses = await tools.subscription("subscribe", ["events": ["mail"], "senders": ["Grace Miller"]], owner: "b") { .allowed }
+        let addressArgs: [String: JSONValue] = ["subscription_id": try XCTUnwrap(addresses.structured?["subscription_id"]),
+                                               "since_cursor": try XCTUnwrap(addresses.structured?["cursor"])]
+        service.changeFeed.append([.mail(.init(kind: .added, accountID: account.id, conversation: conversation("gone", minutes: 3)))])
+        let unavailable = await tools.subscription("get_changes", addressArgs, owner: "b") { .allowed }
+        XCTAssertEqual(unavailable.structured?["unavailable_sequences"]?.arrayValue?.count, 1)
+        XCTAssertEqual(unavailable.structured?["changes"], [])
+        let revoked = await tools.subscription("get_changes", args, owner: "a") { .off }
+        XCTAssertEqual(revoked.errorCode, .mailNotAllowed)
+        XCTAssertEqual(MCPInboxWatcher.defaultInterval, 120)
+    }
+}
+
+extension MCPChangesTests {
+    func testListAndExpiryDoNotRenewOrWakeTheInbox() async throws {
+        var now = base
+        let service = makeService(InboxProvider(account: account))
+        let guardrail = MCPAccessGuard(calendarService: service)
+        let watcher = MCPInboxWatcher(calendarService: service, accessGuard: guardrail, feed: service.changeFeed,
+                                      clock: { now }, runsLoop: false)
+        let tools = MCPChangeTools(calendarService: service, calendarTools: MCPCalendarTools(calendarService: service),
+                                   mailTools: MCPMailTools(calendarService: service, accessGuard: guardrail, isEnabled: { true }),
+                                   watcher: watcher, isEnabled: { true }, clock: { now })
+        let invalid = await tools.subscription("subscribe", ["events": ["mail"], "ttl_seconds": 0], owner: "a") { .allowed }
+        XCTAssertEqual(invalid.errorCode, .invalidArgument)
+        XCTAssertFalse(watcher.isActive)
+        let start = await tools.subscription("subscribe", ["events": ["mail"], "ttl_seconds": 700, "label": "release"], owner: "a") { .allowed }
+        let args: [String: JSONValue] = ["subscription_id": try XCTUnwrap(start.structured?["subscription_id"]),
+                                          "since_cursor": try XCTUnwrap(start.structured?["cursor"])]
+        let other = await tools.subscription("list_subscriptions", [:], owner: "b") { .allowed }
+        XCTAssertEqual(other.structured?["subscriptions"], [])
+        let hidden = await tools.subscription("list_subscriptions", [:], owner: "a") { .off }
+        XCTAssertEqual(hidden.structured?["subscriptions"], [])
+        now = base.addingTimeInterval(500)
+        let listed = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        let row = try XCTUnwrap(listed.structured?["subscriptions"]?.arrayValue?.first)
+        XCTAssertEqual(row["label"], "release")
+        XCTAssertEqual(row["expires_at"], start.structured?["expires_at"])
+        XCTAssertEqual(row["last_read_at"], .null)
+        _ = await tools.subscription("get_changes", args, owner: "a") { .allowed }
+        now = base.addingTimeInterval(601)
+        let live = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        XCTAssertEqual(live.structured?["subscriptions"]?.arrayValue?.first?["expires_at"], start.structured?["deadline_at"])
+        now = base.addingTimeInterval(701)
+        let gone = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        XCTAssertEqual(gone.structured?["subscriptions"], [])
+        XCTAssertFalse(watcher.isActive)
+        _ = await tools.subscription("subscribe", ["events": ["mail"]], owner: "a") { .allowed }
+        now = now.addingTimeInterval(599)
+        _ = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        now = now.addingTimeInterval(2)
+        let idle = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        XCTAssertEqual(idle.structured?["subscriptions"], [])
+        XCTAssertFalse(watcher.isActive)
+    }
+}
+
+extension MCPChangesTests {
+    func testOnlyExplicitLifetimesAreCappedAtOneDay() throws {
+        let start = base
+        let args: [String: JSONValue] = ["events": ["calendar"]]
+        let normal = try MCPListener(owner: "a", arguments: args, now: start)
+        XCTAssertNil(normal.deadline)
+        func withTTL(_ seconds: Int64) throws -> MCPListener {
+            var input = args
+            input["ttl_seconds"] = .int(seconds)
+            return try MCPListener(owner: "a", arguments: input, now: start)
+        }
+        let day = try withTTL(86400)
+        XCTAssertEqual(day.deadline, start.addingTimeInterval(86400))
+        XCTAssertThrowsError(try withTTL(86401))
+    }
+}

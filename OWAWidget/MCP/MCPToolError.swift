@@ -202,7 +202,9 @@ enum MCPToolErrorCodes {
         let codes: [MCPErrorCode]
         switch tool {
         case "get_status": codes = gate
-        case "get_current_and_next", "get_changes": codes = gate + [.invalidArgument]
+        case "list_subscriptions": codes = gate
+        case "subscribe", "get_changes", "wait_for_changes", "unsubscribe": codes = mailRead + [.cancelled, .busy]
+        case "get_current_and_next": codes = gate + [.invalidArgument]
         case "list_events", "get_schedule_stats", "find_events_with_person": codes = calendarRead
         case "get_event_details": codes = calendarRead + [.notFound]
         case "match_event": codes = calendarRead + [.exchangeError]

@@ -91,6 +91,7 @@ final class MCPInboxWatcher {
     private let clock: () -> Date
     private let sleep: @Sendable (TimeInterval) async -> Void
     private var activeUntil: Date?
+    private var subscriptions: [String: Date] = [:]
     private var accounts: [UUID: AccountState] = [:]
     private var loop: Task<Void, Never>?
     /// Off in tests, which drive `check` themselves.
@@ -114,7 +115,14 @@ final class MCPInboxWatcher {
         self.sleep = sleep
     }
 
-    var isActive: Bool { activeUntil.map { $0 > clock() } ?? false }
+    var isActive: Bool {
+        let now = clock()
+        return (activeUntil ?? .distantPast) > now || subscriptions.values.contains { $0 > now }
+    }
+
+    func release(_ id: String) {
+        subscriptions[id] = nil
+    }
 
     /// Last time each account's inbox was looked at (counts or page).
     func checkedAt(_ accountID: UUID) -> Date? {
@@ -123,10 +131,18 @@ final class MCPInboxWatcher {
     }
 
     /// A client asked for mail changes: keep (or start) watching.
-    func touch() -> State {
+    var state: State {
+        let accounts = calendarService.mailAccounts
+        guard !accounts.isEmpty else { return .unavailable }
+        return accounts.allSatisfy { feed.hasMailBaseline($0.id) } ? .watching : .starting
+    }
+
+    @discardableResult
+    func touch(subscription: String? = nil, until: Date? = nil) -> State {
         let mailAccounts = calendarService.mailAccounts
         guard !mailAccounts.isEmpty else { return .unavailable }
-        activeUntil = clock().addingTimeInterval(Self.activeSpan)
+        if let subscription, let until { subscriptions[subscription] = until }
+        else { activeUntil = clock().addingTimeInterval(Self.activeSpan) }
         if runsLoop, loop == nil {
             loop = Task { [weak self] in await self?.run() }
         }
@@ -165,6 +181,7 @@ final class MCPInboxWatcher {
         accounts.removeAll()
         feed.dropMailBaselines()
         activeUntil = nil
+        subscriptions.removeAll()
     }
 
     /// One pass for one account: counts (unless the app just read them), then the page when

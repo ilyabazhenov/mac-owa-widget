@@ -5,6 +5,7 @@ import Foundation
 enum MCPToolRegistry {
     static let instructions = """
     OWA Widget gives access to the user's calendar (Microsoft Exchange and calendars synced to macOS). Everything is read-only except `create_meeting`, `cancel_meeting` and `respond_to_meeting`, which the user approves in OWA Widget's own window.
+    - For monitoring read skill://owa-monitor/SKILL.md. Unsubscribe when done. An abandoned subscription is automatically deleted after 10 idle minutes.
     - Who the user is (their address, name and sign-in login for each account) is in `get_status`.
     - The app keeps its sync window in memory: from 7 days ago to 30 days ahead. `get_status` returns the exact `coverage` and `data_as_of`; if `sync_state` is not `ok`, tell the user the data may be stale. list_events, get_schedule_stats, find_events_with_person and match_event also read further — up to a year back and a year ahead — by loading that period from the calendar: at most \(onDemandDays) days beyond `coverage` per call (then `range.note` says so; ask again for the rest). Such answers carry `range.outside_sync_window: true`; with `unavailable_accounts`, some calendars could not be read there.
     - Times are ISO 8601 with the offset of the user's display time zone (`timezone`). Bare dates (YYYY-MM-DD) in arguments mean days in that zone. Use `now` from any response as the current time.
@@ -25,7 +26,44 @@ enum MCPToolRegistry {
     private static let accountDescription = "Limit to one account (account_id from get_status)."
     private static let exchangeAccountDescription = "Exchange account (account_id from get_status). Needed only when several Exchange accounts are connected."
 
+    private static let filterList: JSONValue = ["type": "array", "minItems": 1, "maxItems": 50, "items": ["type": "string", "minLength": 1, "maxLength": 256]]
     static let tools: [MCPToolDefinition] = [
+        MCPToolDefinition(
+            name: "subscribe", title: "Monitor inbox and calendar changes",
+            description: """
+            Only when asked to monitor. Call unsubscribe as soon as the task ends. If abandoned, the subscription is automatically deleted after 10 minutes without a read or wait on its ID. Listing does not renew it. Optional ttl_seconds sets an earlier or later fixed deadline that no read extends. The first limit reached wins.
+            Returns subscription_id and cursor for wait_for_changes or get_changes. Each listener keeps its own cursor.
+            events are OR: mail (new inbox conversation or more mail in it), reply (new message in a known thread), response (meeting response mail), calendar (any meeting change), invitation (new unanswered), rescheduled, cancelled (includes removal), conflict (unanswered invitation or moved meeting with conflicts). Mail events require existing mail consent. Inbox covers newest 25 threads. The first mailbox scan can reset the cursor.
+            Filters combine with AND, any value per list. keywords are case-insensitive substrings of subject or meeting title. Other filters affect only mail: senders (exact name or email), domains (exact domain without @), recipient (my address in to or cc), thread_ids from list_mail, has_attachments at thread level. Address filters check the newest inbox message per changed thread and can require an Exchange read. No messages are marked read.
+            """,
+            inputSchema: ["type": "object", "required": ["events"], "additionalProperties": false, "properties": [
+                "label": ["type": "string", "minLength": 1, "maxLength": 80, "description": "Purpose or agent name visible to the client."],
+                "ttl_seconds": ["type": "integer", "minimum": 1, "maximum": 86400, "description": "Fixed lifetime from creation. Omit for idle expiry only."],
+                "events": ["type": "array", "minItems": 1, "items": ["type": "string", "enum": .array(MCPChangeFilter.kinds.map(JSONValue.string))]],
+                "senders": filterList, "domains": filterList, "thread_ids": filterList, "keywords": filterList,
+                "recipient": ["type": "string", "enum": ["to", "cc"]], "has_attachments": ["type": "boolean"]
+            ]]
+        ),
+        MCPToolDefinition(
+            name: "list_subscriptions", title: "List monitoring subscriptions",
+            description: "Subscriptions belonging to this client, including agents behind a shared gateway. Shows labels, filters, status, timestamps, delivery count including replays, expiry and fixed deadline. Does not read Exchange or renew subscriptions.",
+            inputSchema: ["type": "object", "properties": [:], "additionalProperties": false]
+        ),
+        MCPToolDefinition(
+            name: "wait_for_changes", title: "Wait for a matching change",
+            description: "Wait up to timeout_seconds (default 25) for a subscribed change. Pass cursor as since_cursor on the next call, including after empty results. Retry lost responses unchanged. Drain has_more immediately. unavailable_sequences indicates missing messages; check list_mail. On reset re-read list_mail or list_events and continue from the new cursor. Only while actively monitoring. Unsubscribe when done.",
+            inputSchema: ["type": "object", "additionalProperties": false, "required": ["subscription_id", "since_cursor"], "properties": [
+                "subscription_id": ["type": "string"], "since_cursor": ["type": "string"],
+                "timeout_seconds": ["type": "integer", "minimum": 1, "maximum": 40],
+                "limit": ["type": "integer", "minimum": 1, "maximum": 500]
+            ]]
+        ),
+        MCPToolDefinition(
+            name: "unsubscribe", title: "Stop monitoring",
+            description: "End an OWA subscription and cancel its pending wait.",
+            inputSchema: ["type": "object", "additionalProperties": false, "required": ["subscription_id"],
+                          "properties": ["subscription_id": ["type": "string"]]]
+        ),
         MCPToolDefinition(
             name: "get_status",
             title: "Calendar status",
@@ -47,6 +85,7 @@ enum MCPToolRegistry {
             inputSchema: [
                 "type": "object",
                 "properties": [
+                    "subscription_id": ["type": "string", "description": "Optional. Apply saved filters with since_cursor from subscribe, without waiting. Returns changes, cursor, reset, has_more and mail_state for mail."],
                     "since_cursor": ["type": "string", "description": "`cursor` from the previous get_changes answer. Omit on the first call."],
                     "limit": ["type": "integer", "minimum": 1, "maximum": .int(Int64(MCPChangeTools.maxLimit)), "description": .string("At most this many changes (default \(MCPChangeTools.defaultLimit)).")],
                 ],

@@ -141,7 +141,7 @@ enum MCPDispatch: Equatable, Sendable {
     case listen(id: JSONValue, filter: MCPListenFilter)
 }
 
-/// The one resource: a doorbell for `get_changes`. Subscribing to it is how a client hears that
+/// A doorbell for `get_changes`. Subscribing to it is how a client hears that
 /// something changed; what changed it reads with the tool and its cursor.
 enum MCPChangeResource {
     static let uri = "owawidget://changes"
@@ -177,9 +177,13 @@ struct MCPProtocolHandler: Sendable {
     /// The tool set changes only with the mail switches, and `notifications/tools/list_changed`
     /// says so: clients may cache it for an hour.
     static let toolsListTTLMilliseconds: Int64 = 3_600_000
-    /// One resource and its updates: the push for `get_changes`. The tool list announces its
+    /// The change resource provides push for `get_changes`. The tool list announces its
     /// changes (the mail tools come and go with their switches).
-    static let capabilities: JSONValue = ["tools": ["listChanged": true], "resources": ["subscribe": true]]
+    static let capabilities: JSONValue = [
+        "tools": ["listChanged": true],
+        "resources": ["subscribe": true],
+        "extensions": ["io.modelcontextprotocol/skills": [:]],
+    ]
 
     let serverName: String
     let serverTitle: String
@@ -306,19 +310,30 @@ struct MCPProtocolHandler: Sendable {
                 return .reply(JSONRPC.error(id: id, code: JSONRPCErrorCode.invalidParams, message: "`arguments` must be an object"))
             }
             return .callTool(id: id, name: name, arguments: arguments, modern: isModern)
-        case "resources/list":
-            var result: [String: JSONValue] = ["resources": [MCPChangeResource.listing]]
-            if isModern {
-                result["ttlMs"] = .int(MCPChangeResource.listTTLMilliseconds)
-                result["cacheScope"] = "private"
-                return .reply(JSONRPC.result(id: id, modern(result)))
+        case "resources/list", "resources/read", "skills/list", "skills/get":
+            var result: [String: JSONValue]
+            switch method {
+            case "skills/list":
+                guard params["cursor"] == nil else {
+                    return .reply(JSONRPC.error(id: id, code: JSONRPCErrorCode.invalidParams, message: "Invalid skills cursor"))
+                }
+                result = ["skills": .array(MCPWorkflowSkill.all.map(\.entry))]
+            case "skills/get":
+                guard let skill = MCPWorkflowSkill.find(params["uri"]) else {
+                    return .reply(JSONRPC.error(id: id, code: JSONRPCErrorCode.invalidParams, message: "Unknown skill URI"))
+                }
+                result = ["skill": skill.entry]
+            case "resources/list":
+                result = ["resources": .array([MCPChangeResource.listing] + MCPWorkflowSkill.all.map(\.listing))]
+            default:
+                if params["uri"]?.stringValue == MCPChangeResource.uri {
+                    result = ["contents": MCPChangeResource.contents]
+                } else if let skill = MCPWorkflowSkill.find(params["uri"]) {
+                    result = ["contents": skill.contents]
+                } else {
+                    return .reply(unknownResource(id: id, params: params, modern: isModern))
+                }
             }
-            return .reply(JSONRPC.result(id: id, .object(result)))
-        case "resources/read":
-            guard params["uri"]?.stringValue == MCPChangeResource.uri else {
-                return .reply(unknownResource(id: id, params: params, modern: isModern))
-            }
-            var result: [String: JSONValue] = ["contents": MCPChangeResource.contents]
             if isModern {
                 result["ttlMs"] = .int(MCPChangeResource.listTTLMilliseconds)
                 result["cacheScope"] = "private"
@@ -404,7 +419,7 @@ struct MCPProtocolHandler: Sendable {
         return JSONRPC.error(
             id: id,
             code: isModern ? JSONRPCErrorCode.invalidParams : JSONRPCErrorCode.resourceNotFound,
-            message: "Unknown resource: \(uri). The only resource is \(MCPChangeResource.uri)."
+            message: "Unknown resource: \(uri). See resources/list."
         )
     }
 
