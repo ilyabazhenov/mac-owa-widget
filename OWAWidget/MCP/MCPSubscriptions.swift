@@ -97,8 +97,8 @@ final class MCPListener {
             label = text
         } else { label = nil }
         if let value = args.removeValue(forKey: "ttl_seconds") {
-            guard let seconds = value.intValue, (1...604800).contains(seconds) else {
-                throw MCPToolError("Use ttl_seconds between 1 and 604800")
+            guard let seconds = value.intValue, (1...86400).contains(seconds) else {
+                throw MCPToolError("Use ttl_seconds between 1 and 86400")
             }
             deadline = now.addingTimeInterval(TimeInterval(seconds))
         } else { deadline = nil }

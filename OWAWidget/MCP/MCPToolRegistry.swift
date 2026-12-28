@@ -38,7 +38,7 @@ enum MCPToolRegistry {
             """,
             inputSchema: ["type": "object", "required": ["events"], "additionalProperties": false, "properties": [
                 "label": ["type": "string", "minLength": 1, "maxLength": 80, "description": "Purpose or agent name visible to the client."],
-                "ttl_seconds": ["type": "integer", "minimum": 1, "maximum": 604800, "description": "Fixed lifetime from creation. Omit for idle expiry only."],
+                "ttl_seconds": ["type": "integer", "minimum": 1, "maximum": 86400, "description": "Fixed lifetime from creation. Omit for idle expiry only."],
                 "events": ["type": "array", "minItems": 1, "items": ["type": "string", "enum": .array(MCPChangeFilter.kinds.map(JSONValue.string))]],
                 "senders": filterList, "domains": filterList, "thread_ids": filterList, "keywords": filterList,
                 "recipient": ["type": "string", "enum": ["to", "cc"]], "has_attachments": ["type": "boolean"]

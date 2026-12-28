@@ -556,3 +556,20 @@ extension MCPChangesTests {
         XCTAssertFalse(watcher.isActive)
     }
 }
+
+extension MCPChangesTests {
+    func testOnlyExplicitLifetimesAreCappedAtOneDay() throws {
+        let start = base
+        let args: [String: JSONValue] = ["events": ["calendar"]]
+        let normal = try MCPListener(owner: "a", arguments: args, now: start)
+        XCTAssertNil(normal.deadline)
+        func withTTL(_ seconds: Int64) throws -> MCPListener {
+            var input = args
+            input["ttl_seconds"] = .int(seconds)
+            return try MCPListener(owner: "a", arguments: input, now: start)
+        }
+        let day = try withTTL(86400)
+        XCTAssertEqual(day.deadline, start.addingTimeInterval(86400))
+        XCTAssertThrowsError(try withTTL(86401))
+    }
+}
