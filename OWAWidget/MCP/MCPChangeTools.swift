@@ -117,7 +117,7 @@ final class MCPChangeTools {
 
 extension MCPChangeTools {
     nonisolated static func handles(_ name: String, _ args: [String: JSONValue]) -> Bool {
-        ["subscribe", "wait_for_changes", "unsubscribe"].contains(name) ||
+        ["subscribe", "list_subscriptions", "wait_for_changes", "unsubscribe"].contains(name) ||
             (name == toolName && args["subscription_id"] != nil)
     }
 
@@ -129,14 +129,18 @@ extension MCPChangeTools {
 
     private func removeListener(_ id: String) {
         listeners.removeValue(forKey: id)?.expiryTask?.cancel()
+        watcher?.release(id)
         feed.cancelWait(id)
     }
 
     private func renew(_ id: String, _ listener: MCPListener) {
         listener.expiryTask?.cancel()
-        listener.expires = clock().addingTimeInterval(MCPInboxWatcher.activeSpan)
+        let now = clock()
+        listener.expires = min(now.addingTimeInterval(MCPInboxWatcher.activeSpan), listener.deadline ?? .distantFuture)
+        if listener.filter.needsMail { watcher?.touch(subscription: id, until: listener.expires) }
+        let delay = listener.expires.timeIntervalSince(now)
         listener.expiryTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(MCPInboxWatcher.activeSpan)) } catch { return }
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             self?.removeListener(id)
         }
     }
@@ -146,28 +150,39 @@ extension MCPChangeTools {
                       access: () -> MailAccess?) async -> MCPToolResult {
         do {
             for (id, sub) in listeners where sub.expires <= clock() { removeListener(id) }
-            let expires = clock().addingTimeInterval(MCPInboxWatcher.activeSpan)
+            let coder = MCPDateCoder(timeZone: timeZoneProvider())
+            if name == "list_subscriptions" {
+                guard isEnabled(), let current = access() else { throw MCPToolError(.clientNotApproved, "Access ended") }
+                let rows = listeners.filter { $0.value.owner == owner && (!$0.value.filter.needsMail || current == .allowed) }
+                    .sorted { $0.value.created < $1.value.created }
+                    .map { $0.value.summary(id: $0.key, coder: coder) }
+                return .success(["subscriptions": .array(rows)])
+            }
             func check(_ filter: MCPChangeFilter) throws {
                 try Task.checkCancellation()
                 guard isEnabled(), let current = access() else { throw MCPToolError(.clientNotApproved, "Access ended") }
                 if filter.needsMail {
                     guard current == .allowed else { throw MCPToolError(.mailNotAllowed, "Reading mail is not allowed for this client") }
-                    guard mailTools != nil, let watcher, watcher.touch() != .unavailable else {
+                    guard mailTools != nil, let watcher, watcher.state != .unavailable else {
                         throw MCPToolError(.notReady, "Mailbox unavailable")
                     }
                 }
             }
             if name == "subscribe" {
-                let filter = try MCPChangeFilter(args)
+                let listener = try MCPListener(owner: owner, arguments: args, now: clock())
+                let filter = listener.filter
                 try check(filter)
                 guard listeners.count < 64 else { throw MCPToolError(.busy, "Too many subscriptions") }
                 let id = UUID().uuidString
-                let listener = MCPListener(owner: owner, filter: filter, expires: expires)
                 listeners[id] = listener
                 renew(id, listener)
                 let current = feed.page(since: nil, limit: 1, includeMail: filter.needsMail)
-                return .success(["subscription_id": .string(id), "cursor": .string(current.cursor),
-                                 "idle_seconds": 600, "mail_state": .string(filter.needsMail ? watcher?.touch().rawValue ?? "unavailable" : "unused")])
+                var result = listener.timing(coder)
+                result["subscription_id"] = .string(id)
+                result["cursor"] = .string(current.cursor)
+                result["idle_seconds"] = .int(Int64(MCPInboxWatcher.activeSpan))
+                result["mail_state"] = .string(filter.needsMail ? watcher?.state.rawValue ?? "unavailable" : "unused")
+                return .success(result)
             }
             guard let id = args["subscription_id"]?.stringValue, let listener = listeners[id], listener.owner == owner else {
                 throw MCPToolError("Unknown or expired subscription. Subscribe again.")
@@ -184,19 +199,19 @@ extension MCPChangeTools {
                 throw MCPToolError("Use limit 1...500 and timeout_seconds 1...40")
             }
             renew(id, listener)
+            listener.lastRead = clock()
             listener.reading = true
             defer { listener.reading = false }
             let filter = listener.filter
             let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
             func verify() throws {
-                guard listeners[id] === listener else { throw MCPToolError(.cancelled, "Subscription ended") }
+                guard listeners[id] === listener, listener.expires > clock() else { throw MCPToolError(.cancelled, "Subscription ended") }
                 try check(filter)
             }
             while true {
                 try verify()
                 let revision = feed.lastSeq
                 let page = feed.page(since: cursor, limit: min(limit, filter.needsAddresses || filter.responseOnly ? 5 : 50), includeMail: filter.needsMail)
-                let coder = MCPDateCoder(timeZone: timeZoneProvider())
                 var matches: [JSONValue] = []
                 var unavailable: [JSONValue] = []
                 for entry in page.entries {
@@ -227,7 +242,8 @@ extension MCPChangeTools {
                         "reset": .bool(page.reset != nil), "has_more": .bool(page.hasMore)]
                     if !unavailable.isEmpty { output["unavailable_sequences"] = .array(unavailable) }
                     if let reset = page.reset { output["reset_reason"] = .string(reset.rawValue) }
-                    if filter.needsMail { output["mail_state"] = .string(watcher?.touch().rawValue ?? "unavailable") }
+                    if filter.needsMail { output["mail_state"] = .string(watcher?.state.rawValue ?? "unavailable") }
+                    listener.delivered += Int64(matches.count)
                     return .success(output)
                 }
                 try verify()

@@ -512,3 +512,47 @@ extension MCPChangesTests {
         XCTAssertEqual(MCPInboxWatcher.defaultInterval, 120)
     }
 }
+
+extension MCPChangesTests {
+    func testListAndExpiryDoNotRenewOrWakeTheInbox() async throws {
+        var now = base
+        let service = makeService(InboxProvider(account: account))
+        let guardrail = MCPAccessGuard(calendarService: service)
+        let watcher = MCPInboxWatcher(calendarService: service, accessGuard: guardrail, feed: service.changeFeed,
+                                      clock: { now }, runsLoop: false)
+        let tools = MCPChangeTools(calendarService: service, calendarTools: MCPCalendarTools(calendarService: service),
+                                   mailTools: MCPMailTools(calendarService: service, accessGuard: guardrail, isEnabled: { true }),
+                                   watcher: watcher, isEnabled: { true }, clock: { now })
+        let invalid = await tools.subscription("subscribe", ["events": ["mail"], "ttl_seconds": 0], owner: "a") { .allowed }
+        XCTAssertEqual(invalid.errorCode, .invalidArgument)
+        XCTAssertFalse(watcher.isActive)
+        let start = await tools.subscription("subscribe", ["events": ["mail"], "ttl_seconds": 700, "label": "release"], owner: "a") { .allowed }
+        let args: [String: JSONValue] = ["subscription_id": try XCTUnwrap(start.structured?["subscription_id"]),
+                                          "since_cursor": try XCTUnwrap(start.structured?["cursor"])]
+        let other = await tools.subscription("list_subscriptions", [:], owner: "b") { .allowed }
+        XCTAssertEqual(other.structured?["subscriptions"], [])
+        let hidden = await tools.subscription("list_subscriptions", [:], owner: "a") { .off }
+        XCTAssertEqual(hidden.structured?["subscriptions"], [])
+        now = base.addingTimeInterval(500)
+        let listed = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        let row = try XCTUnwrap(listed.structured?["subscriptions"]?.arrayValue?.first)
+        XCTAssertEqual(row["label"], "release")
+        XCTAssertEqual(row["expires_at"], start.structured?["expires_at"])
+        XCTAssertEqual(row["last_read_at"], .null)
+        _ = await tools.subscription("get_changes", args, owner: "a") { .allowed }
+        now = base.addingTimeInterval(601)
+        let live = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        XCTAssertEqual(live.structured?["subscriptions"]?.arrayValue?.first?["expires_at"], start.structured?["deadline_at"])
+        now = base.addingTimeInterval(701)
+        let gone = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        XCTAssertEqual(gone.structured?["subscriptions"], [])
+        XCTAssertFalse(watcher.isActive)
+        _ = await tools.subscription("subscribe", ["events": ["mail"]], owner: "a") { .allowed }
+        now = now.addingTimeInterval(599)
+        _ = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        now = now.addingTimeInterval(2)
+        let idle = await tools.subscription("list_subscriptions", [:], owner: "a") { .allowed }
+        XCTAssertEqual(idle.structured?["subscriptions"], [])
+        XCTAssertFalse(watcher.isActive)
+    }
+}

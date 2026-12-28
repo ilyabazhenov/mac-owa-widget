@@ -77,13 +77,49 @@ struct MCPChangeFilter {
 final class MCPListener {
     let owner: String
     let filter: MCPChangeFilter
+    let filters: [String: JSONValue]
+    let created: Date
+    let label: String?
+    let deadline: Date?
+    var lastRead: Date?
+    var delivered: Int64 = 0
     var expires: Date
     var reading = false
     var expiryTask: Task<Void, Never>?
 
-    init(owner: String, filter: MCPChangeFilter, expires: Date) {
+    init(owner: String, arguments: [String: JSONValue], now: Date) throws {
         self.owner = owner
-        self.filter = filter
-        self.expires = expires
+        self.created = now
+        var args = arguments
+        if let value = args.removeValue(forKey: "label") {
+            guard let text = value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  (1...80).contains(text.count) else { throw MCPToolError("Use a label of 1 to 80 characters") }
+            label = text
+        } else { label = nil }
+        if let value = args.removeValue(forKey: "ttl_seconds") {
+            guard let seconds = value.intValue, (1...604800).contains(seconds) else {
+                throw MCPToolError("Use ttl_seconds between 1 and 604800")
+            }
+            deadline = now.addingTimeInterval(TimeInterval(seconds))
+        } else { deadline = nil }
+        filters = args
+        filter = try MCPChangeFilter(args)
+        expires = min(now.addingTimeInterval(MCPInboxWatcher.activeSpan), deadline ?? .distantFuture)
+    }
+
+    func timing(_ coder: MCPDateCoder) -> [String: JSONValue] {
+        ["expires_at": .string(coder.string(expires)), "deadline_at": .optional(deadline.map(coder.string))]
+    }
+
+    func summary(id: String, coder: MCPDateCoder) -> JSONValue {
+        var row = timing(coder)
+        row["subscription_id"] = .string(id)
+        row["label"] = .optional(label)
+        row["filters"] = .object(filters)
+        row["created_at"] = .string(coder.string(created))
+        row["last_read_at"] = .optional(lastRead.map(coder.string))
+        row["status"] = .string(reading ? "waiting" : "idle")
+        row["delivered"] = .int(delivered)
+        return .object(row)
     }
 }
